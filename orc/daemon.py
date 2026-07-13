@@ -189,6 +189,11 @@ class Daemon:
                   f" → {t['state']}"
                   f"{'(' + t['block_reason'] + ')' if t['block_reason'] else ''}"
                   f"{park_note}")
+        if result.get("plan_children"):
+            self._log(f"task {task_id}: 계획 등록 — PROPOSED"
+                      f" {result['plan_children']} (승인 대기)")
+        elif result.get("plan_error"):
+            self._log(f"task {task_id}: plan.json 불량 — {result['plan_error']}")
         self._maybe_review(t, result["run_id"])
 
     def _maybe_review(self, task: dict, run_id: int) -> None:

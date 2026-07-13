@@ -29,6 +29,9 @@ PREVIEW = 60
 
 HELP = """orc 원격 명령:
 /add <워크스페이스> [claude|codex] <프롬프트> — Task 투입
+/plan <워크스페이스> [claude|codex] <목표+컨텍스트> — 플랜 Task 투입
+  (인터뷰 → 계획 제안 → 승인. 이미 정한 것도 함께 적으면 다시 묻지 않는다)
+/approve <플랜id> — 계획 전체 승인 (1번 Task부터 순차 실행)
 /ws — 등록된 워크스페이스 목록
 /newws <이름> — 새 워크스페이스 생성(git init) + 등록
 /list [STATE] — Task 목록 (예: /list BLOCKED)
@@ -37,9 +40,9 @@ HELP = """orc 원격 명령:
 /complete <id> — REVIEW → DONE (+base 브랜치로 클린 머지)
 /unblock <id> — BLOCKED → READY 재시도
 /release <id> — RUNNING 잔류 복구
-/cancel <id> — Task 취소
+/cancel <id> — Task 취소 (계획 승인 전 개별 제외에도 사용)
 
-질문(NEEDS_INPUT)·구현 완료(REVIEW)·차단(BLOCKED)은 자동 푸시된다.
+질문(NEEDS_INPUT)·구현 완료(REVIEW)·차단(BLOCKED)·계획 제안은 자동 푸시된다.
 선택지가 있는 질문은 버튼으로 바로 답할 수 있다."""
 
 BLOCK_HINTS = {
@@ -51,6 +54,8 @@ BLOCK_HINTS = {
                            " 워크스페이스를 직접 수습한 뒤 /unblock {id}",
     "PARK_FAILED": "주차 실패 — 워크스페이스를 직접 수습한 뒤 /unblock {id}",
     "RESULT_ENVELOPE_MISSING": "결과 보고 누락. /show {id} 확인 후 /unblock {id}",
+    "PLAN_MISSING": "계획 파일(plan.json) 누락/불량. /unblock {id} 하면"
+                    " 같은 세션에서 다시 쓴다",
     "PRECONDITION_FAILED": "실행 전제 실패(더티 트리 등). 수습 후 /unblock {id}",
     "EXECUTOR_ERROR": "실행기 내부 오류. 데몬 로그 확인 후 /unblock {id}",
 }
@@ -203,7 +208,13 @@ class TelegramMessenger:
             if cmd == "/newws" and len(args) == 1:
                 return self._cmd_newws(args[0])
             if cmd == "/add" and len(args) >= 2:
-                return self._cmd_add(args)
+                return self._cmd_add(text)
+            if cmd == "/plan" and len(args) >= 2:
+                return self._cmd_add(text, kind="plan")
+            if cmd == "/approve" and len(args) == 1:
+                t = tasks.approve_plan(self.db, int(args[0]))
+                return (f"계획 승인 — Task {t['id']}(1번) READY,"
+                        f" 데몬이 곧 집어간다. 이후는 머지 완료마다 자동 진행")
             if cmd == "/list":
                 return self._cmd_list(args[0].upper() if args else None)
             if cmd == "/show" and len(args) == 1:
@@ -216,7 +227,9 @@ class TelegramMessenger:
                            else ", 데몬이 재개한다"))
             if cmd == "/complete" and len(args) == 1:
                 task = tasks.complete(self.db, int(args[0]), self.cfg)
-                return f"Task {task['id']} → DONE {_merge_note(task['merge'])}"
+                chain = (f"\n다음 계획 Task {task['chain_next']} 자동 READY"
+                         if task.get("chain_next") else "")
+                return f"Task {task['id']} → DONE {_merge_note(task['merge'])}{chain}"
             if cmd in self.ACTIONS and len(args) == 1:
                 task = self.ACTIONS[cmd](self.db, int(args[0]))
                 return f"Task {task['id']} → {task['state']}"
@@ -244,20 +257,30 @@ class TelegramMessenger:
         note = "" if persisted else " (orc.json 기록 실패 — 재시작 시 사라짐)"
         return f"워크스페이스 생성: {name} → {path}{note}\n/add {name} <프롬프트> 로 시작"
 
-    def _cmd_add(self, args: list[str]) -> str:
-        name, rest = args[0], args[1:]
+    def _cmd_add(self, text: str, kind: str = "work") -> str:
+        """/add·/plan 공용. 프롬프트는 원문 그대로 보존한다 (줄바꿈 포함 —
+        /plan의 목표+컨텍스트는 임의 길이 자유 텍스트, §14)."""
+        cmd = "/plan" if kind == "plan" else "/add"
+        usage = f"{cmd} <워크스페이스> [claude|codex] <내용>"
+        parts = text.split(None, 2)  # [명령, 워크스페이스, 나머지 원문]
+        if len(parts) < 3:
+            return f"내용이 비어 있다. {usage}"
+        name, rest = parts[1], parts[2]
         if name not in self.workspaces:
             return f"모르는 워크스페이스 '{name}'. 목록은 /ws"
         provider = self.cfg.default_provider
-        if rest and rest[0].lower() in self.cfg.providers:
-            provider, rest = rest[0].lower(), rest[1:]
-        if not rest:
-            return "프롬프트가 비어 있다. /add <워크스페이스> [claude|codex] <프롬프트>"
+        head = rest.split(None, 1)
+        if head[0].lower() in self.cfg.providers:
+            if len(head) < 2:
+                return f"내용이 비어 있다. {usage}"
+            provider, rest = head[0].lower(), head[1]
         workspace = Path(self.workspaces[name])
         if not workspace.is_dir():
             return f"워크스페이스 경로가 없다: {workspace}"
-        task_id = tasks.add(self.db, " ".join(rest), workspace, provider)
-        return f"Task {task_id} READY [{provider}] → {name}\n데몬이 곧 집어간다"
+        task_id = tasks.add(self.db, rest, workspace, provider, kind=kind)
+        note = ("\n플래너가 요구사항을 인터뷰한 뒤 계획을 제안한다"
+                if kind == "plan" else "")
+        return f"Task {task_id} READY [{provider}] → {name}\n데몬이 곧 집어간다{note}"
 
     def _persist_workspace(self, name: str, path: str) -> bool:
         """새 별명을 orc.json에 기록해 재시작 후에도 유지한다."""
@@ -279,6 +302,8 @@ class TelegramMessenger:
             return "Task 없음" + (f" (state={state})" if state else "")
         lines = [f"#{t['id']} {t['state']}"
                  + (f"({t['block_reason']})" if t["block_reason"] else "")
+                 + ("📋" if t["kind"] == "plan" else "")
+                 + (f" p{t['plan_id']}·{t['plan_seq']}" if t["plan_id"] else "")
                  + f" [{t['provider']}] {_preview(t['prompt'], 40)}"
                  for t in rows]
         return "\n".join(lines)
@@ -342,8 +367,14 @@ class TelegramMessenger:
         if parts[0] == "cmp" and len(parts) == 2:
             task = tasks.complete(self.db, int(parts[1]), self.cfg)
             note = _merge_note(task["merge"])
+            if task.get("chain_next"):
+                note += f" → 다음 계획 Task {task['chain_next']} 자동 READY"
             self._edit_append(msg, f"➡️ DONE 처리됨 {note}")
             return f"완료 {note}"
+        if parts[0] == "pln" and len(parts) == 2:
+            first = tasks.approve_plan(self.db, int(parts[1]))
+            self._edit_append(msg, f"➡️ 승인됨 — Task {first['id']}(1번) READY")
+            return f"승인 — Task {first['id']} 실행 시작"
         return "알 수 없는 버튼"
 
     def _edit_append(self, msg: dict, suffix: str) -> None:
@@ -375,6 +406,9 @@ class TelegramMessenger:
         if note["kind"] == "REVIEW_VERDICT":
             self._push_verdict(task_id, head, payload)
             return
+        if note["kind"] == "PLAN_PROPOSED":
+            self._push_plan(task_id, payload)
+            return
         if note["kind"] == "REVIEW":
             summary = self._last_summary(task_id)
             report = f"\n보고: {summary}" if summary else ""
@@ -404,6 +438,25 @@ class TelegramMessenger:
         report = f"\n보고: {summary}" if summary else ""
         self.send(f"⛔ {head}\nBLOCKED({reason}){report}\n{hint}")
         self._log(f"푸시: task {task_id} BLOCKED({reason})")
+
+    def _push_plan(self, plan_id: int, payload: dict) -> None:
+        """계획 제안 푸시: Task id를 반드시 노출한다 — /cancel <id> 개별 제외와
+        (장차) 오퍼레이터 AI의 참조 근거 (§14)."""
+        goal = payload.get("goal") or ""
+        lines = [f"📋 계획 제안 (플랜 Task {plan_id})"]
+        if goal:
+            lines.append(f"목표: {_preview(goal, 150)}")
+        for t in self.db.plan_children(plan_id):
+            crit = f" · 완료: {_preview(t['done_criteria'], 60)}" \
+                if t["done_criteria"] else ""
+            lines.append(f"{t['plan_seq']}. (#{t['id']})"
+                         f" {_preview(t['prompt'], 100)}{crit}")
+        lines.append(f"제외할 Task는 승인 전에 /cancel <id>."
+                     f" 승인하면 1번부터 순차 실행(머지 완료마다 다음 진행)")
+        self.send("\n".join(lines),
+                  buttons=[[{"text": "전체 승인 — 실행 시작",
+                             "callback_data": f"pln:{plan_id}"}]])
+        self._log(f"푸시: plan {plan_id} 계획 제안")
 
     def _push_verdict(self, task_id: int, head: str, payload: dict) -> None:
         verdict = payload.get("verdict")

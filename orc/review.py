@@ -20,6 +20,7 @@ from .adapters.base import TaskContext
 from .config import Config
 from .core import LANGUAGE_NOTE
 from .db import Db
+from .tasks import task_prompt
 
 VALID_VERDICTS = {"APPROVE", "REJECT"}
 
@@ -71,7 +72,7 @@ def run_review(cfg: Config, db: Db, task: dict, run_id: int | None) -> dict:
     review_dir.mkdir(parents=True, exist_ok=True)
     review_path = review_dir / "review.json"
 
-    prompt = REVIEW_PROMPT.format(task_prompt=task["prompt"], branch=branch,
+    prompt = REVIEW_PROMPT.format(task_prompt=task_prompt(task), branch=branch,
                                   base=base)
     protocol = REVIEW_PROTOCOL.format(review_path=review_path)
     if cfg.user_language:

@@ -37,6 +37,10 @@ CREATE TABLE IF NOT EXISTS tasks (
     state TEXT NOT NULL,          -- PROPOSED|READY|RUNNING|REVIEW|BLOCKED|DONE|CANCELLED
     block_reason TEXT,
     base_branch TEXT,             -- NULL이면 설정 기본값 (git workspace일 때만 의미)
+    kind TEXT NOT NULL DEFAULT 'work',          -- work | plan (플랜 Task는 plan.json 산출, §14)
+    plan_id INTEGER,              -- 이 Task를 만든 플랜 Task의 id (체인 소속)
+    plan_seq INTEGER,             -- 체인 내 순서 (1부터, 선형 의존성)
+    done_criteria TEXT,           -- 완료 조건 자유 텍스트 (구현 프롬프트·리뷰에 병합)
     requeued INTEGER NOT NULL DEFAULT 0,        -- 차단 해제 복귀 우선권 (큐 정책)
     resume_next INTEGER NOT NULL DEFAULT 0,     -- 다음 Run은 세션 resume으로 이어가기 (INTERRUPTED 복구)
     transient_retries INTEGER NOT NULL DEFAULT 0,
@@ -88,6 +92,11 @@ MIGRATIONS = [
     ("task_runs", "pid", "ALTER TABLE task_runs ADD COLUMN pid INTEGER"),
     ("tasks", "resume_next",
      "ALTER TABLE tasks ADD COLUMN resume_next INTEGER NOT NULL DEFAULT 0"),
+    ("tasks", "kind",
+     "ALTER TABLE tasks ADD COLUMN kind TEXT NOT NULL DEFAULT 'work'"),
+    ("tasks", "plan_id", "ALTER TABLE tasks ADD COLUMN plan_id INTEGER"),
+    ("tasks", "plan_seq", "ALTER TABLE tasks ADD COLUMN plan_seq INTEGER"),
+    ("tasks", "done_criteria", "ALTER TABLE tasks ADD COLUMN done_criteria TEXT"),
 ]
 
 
@@ -178,15 +187,49 @@ class Db:
 
     def add_task(self, prompt: str, workspace: str, provider: str,
                  state: str = "READY", created_by: str = "USER",
-                 base_branch: str | None = None) -> int:
+                 base_branch: str | None = None, kind: str = "work") -> int:
         now = _now()
         cur = self.conn.execute(
             "INSERT INTO tasks (prompt, workspace, provider, state, created_by,"
-            " base_branch, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (prompt, workspace, provider, state, created_by, base_branch, now, now),
+            " base_branch, kind, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (prompt, workspace, provider, state, created_by, base_branch, kind,
+             now, now),
         )
         self.conn.commit()
         return cur.lastrowid
+
+    def register_plan(self, plan_task: dict, items: list[dict],
+                      payload: dict, plan_fields: dict) -> list[int]:
+        """plan.json 유효 판정 후: 자식 PROPOSED 등록 + 플랜 Task 전이(DONE) +
+        PLAN_PROPOSED 알림을 한 트랜잭션으로 (부분 등록 잔류 방지, §14)."""
+        now = _now()
+        child_ids = []
+        for seq, item in enumerate(items, 1):
+            cur = self.conn.execute(
+                "INSERT INTO tasks (prompt, workspace, provider, state,"
+                " created_by, base_branch, kind, plan_id, plan_seq,"
+                " done_criteria, created_at, updated_at)"
+                " VALUES (?, ?, ?, 'PROPOSED', 'PLANNER', ?, 'work', ?, ?, ?, ?, ?)",
+                (item["prompt"], plan_task["workspace"],
+                 item.get("provider") or plan_task["provider"],
+                 plan_task["base_branch"], plan_task["id"], seq,
+                 item.get("done_criteria") or None, now, now))
+            child_ids.append(cur.lastrowid)
+        fields = {**plan_fields, "state": "DONE", "updated_at": now}
+        cols = ", ".join(f"{k} = ?" for k in fields)
+        self.conn.execute(f"UPDATE tasks SET {cols} WHERE id = ?",
+                          (*fields.values(), plan_task["id"]))
+        payload = dict(payload)
+        payload["task_ids"] = child_ids
+        self._insert_notification(plan_task["id"], "PLAN_PROPOSED", payload)
+        self.conn.commit()
+        return child_ids
+
+    def plan_children(self, plan_id: int) -> list[dict]:
+        rows = self.conn.execute(
+            "SELECT * FROM tasks WHERE plan_id = ? ORDER BY plan_seq", (plan_id,))
+        return [dict(r) for r in rows]
 
     def get_task(self, task_id: int) -> dict:
         row = self.conn.execute("SELECT * FROM tasks WHERE id = ?",

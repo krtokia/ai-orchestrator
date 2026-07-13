@@ -1,21 +1,23 @@
 """Task 층위: 상태 전이 엔진 (설계 v0.5 §4, §8).
 
 전이는 전부 결정적 코드다. 로그를 읽고 추론하지 않는다.
-MVP-1 단순화 (설계 대비):
-- 승인 흐름 생략: 사용자가 직접 추가한 Task는 곧바로 READY (PROPOSED/APPROVED 분리는 오퍼레이터 도입 시)
+MVP 단순화 (설계 대비):
+- 사용자가 직접 추가한 Task는 곧바로 READY. PROPOSED는 플래너 산출 Task의 승인 대기
+  상태로만 쓴다 (§14 — 승인 상태를 Task 상태와 분리하지 않는다)
 - SEMANTIC 실패 시 오퍼레이터 AI 호출 대신 BLOCKED(SEMANTIC_FAILURE) — 사용자 판단 대기
-- 브랜치 주차는 미구현 (git workspace 도입 시)
 """
 
+import json
 from pathlib import Path
 
 from . import gitspace
 from .config import Config
-from .core import execute_run
+from .core import PLAN_PROTOCOL, execute_run, plan_path
 from .db import Db
 from .envelope import NEEDS_INPUT, TASK_DONE, UNKNOWN
 
 TRANSIENT_RETRY_MAX = 2  # 미결 항목의 N값 — MVP 상수, 추후 설정으로
+PLAN_TASKS_MAX = 10      # 초과분은 잘라내지 않고 격리 — 과대 계획은 사람이 봐야 한다 (§14)
 
 CONTINUE_PROMPT = (
     "You were interrupted before finishing. Continue the task from where you "
@@ -33,9 +35,18 @@ class TaskError(Exception):
 
 
 def add(db: Db, prompt: str, workspace: Path, provider: str,
-        base_branch: str | None = None) -> int:
+        base_branch: str | None = None, kind: str = "work") -> int:
     return db.add_task(prompt, str(workspace.resolve()), provider,
-                       base_branch=base_branch)
+                       base_branch=base_branch, kind=kind)
+
+
+def task_prompt(task: dict) -> str:
+    """실행·리뷰에 쓰는 프롬프트: done_criteria가 있으면 병합한다 (§14)."""
+    prompt = task["prompt"]
+    if task.get("done_criteria"):
+        prompt += ("\n\nDone criteria — the task is complete only when:\n"
+                   + task["done_criteria"])
+    return prompt
 
 
 def run_next(cfg: Config, db: Db, timeout_s: int | None = None) -> dict:
@@ -79,19 +90,32 @@ def run(cfg: Config, db: Db, task_id: int, timeout_s: int | None = None) -> dict
         raise
 
     if use_git:
-        _finish_with_parking(db, task_id, result, workspace)
+        _finish_with_parking(cfg, db, task, result, workspace)
     else:
-        fields, questions = _decide_transition(db, task_id, result)
-        if questions:
-            db.add_questions(task_id, result["run_id"], questions)
-        db.update_task(task_id, **fields)
+        fields, questions = _decide_transition(cfg, db, task, result)
+        _apply_transition(db, task, fields, questions, result)
     result["task"] = db.get_task(task_id)
     return result
 
 
-def _finish_with_parking(db: Db, task_id: int, result: dict,
+def _apply_transition(db: Db, task: dict, fields: dict, questions: list,
+                      result: dict) -> None:
+    """전이 필드 적용. 플랜 Task의 DONE은 자식 등록과 한 트랜잭션 (§14)."""
+    if questions:
+        db.add_questions(task["id"], result["run_id"], questions)
+    plan = result.pop("plan_items", None)
+    if plan is not None and fields.get("state") == "DONE":
+        plan_fields = {k: v for k, v in fields.items() if k != "state"}
+        result["plan_children"] = db.register_plan(
+            task, plan["tasks"], {"goal": plan["goal"]}, plan_fields)
+    else:
+        db.update_task(task["id"], **fields)
+
+
+def _finish_with_parking(cfg: Config, db: Db, task: dict, result: dict,
                          workspace: Path) -> None:
     """Run 종료 후: HEAD 검증 → 주차 → 상태 전이. 검증 실패 시 즉시 격리 (§4)."""
+    task_id = task["id"]
     expected = gitspace.branch_name(task_id)
     try:
         head = gitspace.current_branch(workspace)
@@ -105,7 +129,7 @@ def _finish_with_parking(db: Db, task_id: int, result: dict,
                        last_session_id=result.get("session_id"))
         return
 
-    fields, questions = _decide_transition(db, task_id, result)
+    fields, questions = _decide_transition(cfg, db, task, result)
     reason = fields.get("block_reason") or fields["state"]
     try:
         result["park"] = gitspace.park(workspace, task_id, result["run_id"], reason)
@@ -114,9 +138,7 @@ def _finish_with_parking(db: Db, task_id: int, result: dict,
         db.update_task(task_id, state="BLOCKED", block_reason="PARK_FAILED",
                        resume_next=0, last_session_id=result.get("session_id"))
         return
-    if questions:
-        db.add_questions(task_id, result["run_id"], questions)
-    db.update_task(task_id, **fields)
+    _apply_transition(db, task, fields, questions, result)
 
 
 def _execute_with_continuity(cfg: Config, db: Db, task: dict, workspace: Path,
@@ -129,21 +151,26 @@ def _execute_with_continuity(cfg: Config, db: Db, task: dict, workspace: Path,
     task_id = task["id"]
     answers = db.answered_undelivered(task_id)
     session = task["last_session_id"]
+    base_prompt = task_prompt(task)
+    extra = ""
+    if task.get("kind") == "plan":
+        extra = PLAN_PROTOCOL.format(plan_path=plan_path(cfg, task_id),
+                                     providers=", ".join(cfg.providers))
 
     if answers:
         text = "\n".join(f"- {a['question_id'] or a['id']}: {a['question_text']}"
                          f" -> {a['answer']}" for a in answers)
-        followup = ANSWERS_PROMPT.format(answers=text, prompt=task["prompt"])
+        followup = ANSWERS_PROMPT.format(answers=text, prompt=base_prompt)
     elif session and (task["transient_retries"] > 0 or task.get("resume_next")):
         # TIMED_OUT 재시도 또는 INTERRUPTED 복구 후: 세션을 이어간다
-        followup = CONTINUE_PROMPT.format(prompt=task["prompt"])
+        followup = CONTINUE_PROMPT.format(prompt=base_prompt)
     else:
         followup = None
 
     if session and followup:
         result = execute_run(cfg, db, task["provider"], followup, workspace,
                              timeout_s=timeout_s, task_id=task_id,
-                             resume_session_id=session)
+                             resume_session_id=session, protocol_extra=extra)
         session_lost = (result["run_state"] == "FAILED"
                         and result.get("agent_claim") == UNKNOWN)
         if not session_lost:
@@ -152,16 +179,19 @@ def _execute_with_continuity(cfg: Config, db: Db, task: dict, workspace: Path,
             return result
         # 세션 소실 → 새 Run에 같은 컨텍스트를 프롬프트로 이월
 
-    prompt = followup or task["prompt"]
+    prompt = followup or base_prompt
     result = execute_run(cfg, db, task["provider"], prompt, workspace,
-                         timeout_s=timeout_s, task_id=task_id)
+                         timeout_s=timeout_s, task_id=task_id,
+                         protocol_extra=extra)
     if answers:
         db.mark_delivered([a["id"] for a in answers])
     return result
 
 
-def _decide_transition(db: Db, task_id: int, result: dict) -> tuple[dict, list]:
+def _decide_transition(cfg: Config, db: Db, task: dict,
+                       result: dict) -> tuple[dict, list]:
     """봉투 판정 → Task 전이 필드. 순수 결정 로직 (주차와 분리하기 위해 적용은 호출부)."""
+    task_id = task["id"]
     run_state = result["run_state"]
     claim = result.get("agent_claim")
     session = result.get("session_id")
@@ -172,6 +202,16 @@ def _decide_transition(db: Db, task_id: int, result: dict) -> tuple[dict, list]:
             return {**base, "state": "BLOCKED",
                     "block_reason": "RESULT_ENVELOPE_MISSING"}, []
         if claim == TASK_DONE:
+            if task.get("kind") == "plan":
+                # 플랜 Task는 REVIEW 대신 plan.json 판정 → DONE(자식 등록) 또는 격리
+                plan, err = _parse_plan(plan_path(cfg, task_id), set(cfg.providers))
+                if plan is None:
+                    # 세션은 살아 있다 — unblock 시 같은 세션에서 파일만 다시 쓰게 한다
+                    result["plan_error"] = err
+                    return {**base, "state": "BLOCKED",
+                            "block_reason": "PLAN_MISSING", "resume_next": 1}, []
+                result["plan_items"] = plan
+                return {**base, "state": "DONE", "transient_retries": 0}, []
             return {**base, "state": "REVIEW", "transient_retries": 0}, []
         if claim == NEEDS_INPUT:
             questions = result.get("claim_payload", {}).get("questions", [])
@@ -190,6 +230,70 @@ def _decide_transition(db: Db, task_id: int, result: dict) -> tuple[dict, list]:
 
     # FAILED (SEMANTIC): 오퍼레이터 부재 → 사용자 판단 대기 (MVP 단순화)
     return {**base, "state": "BLOCKED", "block_reason": "SEMANTIC_FAILURE"}, []
+
+
+def _parse_plan(path: Path, providers: set) -> tuple[dict | None, str]:
+    """plan.json 하나만 파싱. 불량이면 (None, 사유) — 구제·잘라내기 금지 (§14)."""
+    if not path.is_file():
+        return None, "plan.json 없음"
+    try:
+        data = json.loads(path.read_text())
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return None, "JSON 파싱 불가"
+    if not isinstance(data, dict) or not isinstance(data.get("tasks"), list):
+        return None, "형식 불량 (tasks 배열 없음)"
+    items = data["tasks"]
+    if not 1 <= len(items) <= PLAN_TASKS_MAX:
+        return None, f"tasks {len(items)}개 (허용 1..{PLAN_TASKS_MAX})"
+    parsed = []
+    for i, item in enumerate(items, 1):
+        if not isinstance(item, dict) or not str(item.get("prompt") or "").strip():
+            return None, f"tasks[{i}]에 prompt 없음"
+        provider = item.get("provider")
+        if provider is not None and provider not in providers:
+            return None, f"tasks[{i}] 모르는 provider: {provider}"
+        criteria = str(item.get("done_criteria") or "").strip()
+        parsed.append({"prompt": str(item["prompt"]).strip(),
+                       "done_criteria": criteria or None,
+                       "provider": provider})
+    return {"goal": str(data.get("goal", "")).strip(), "tasks": parsed}, ""
+
+
+def approve_plan(db: Db, plan_task_id: int) -> dict:
+    """계획 일괄 승인: 체인의 첫 PROPOSED만 READY로 (§14). 반환 = 승격된 Task."""
+    plan = db.get_task(plan_task_id)
+    if not plan:
+        raise TaskError(f"Task {plan_task_id} 없음")
+    if plan.get("kind") != "plan":
+        raise TaskError(f"Task {plan_task_id}는 플랜 Task가 아니다")
+    children = db.plan_children(plan_task_id)
+    if not children:
+        raise TaskError("등록된 계획 Task가 없다 (플랜이 아직 DONE이 아니거나 격리됨)")
+    for t in children:
+        if t["state"] == "CANCELLED":
+            continue  # 승인 전 개별 제외 — 건너뛴다
+        if t["state"] == "PROPOSED":
+            db.update_task(t["id"], state="READY")
+            return db.get_task(t["id"])
+        raise TaskError(f"이미 승인된 계획 (Task {t['id']} {t['state']})")
+    raise TaskError("승격할 Task 없음 (전부 취소됨)")
+
+
+def _promote_next(db: Db, done_task: dict) -> dict | None:
+    """체인 승격: DONE(머지 완료) 시 같은 plan_id의 다음 seq PROPOSED → READY (§14).
+    CANCELLED(승인 전 제외)는 건너뛰고, 그 외 상태를 만나면 승격하지 않는다."""
+    if not done_task.get("plan_id"):
+        return None
+    for t in db.plan_children(done_task["plan_id"]):
+        if t["plan_seq"] <= (done_task["plan_seq"] or 0):
+            continue
+        if t["state"] == "CANCELLED":
+            continue
+        if t["state"] == "PROPOSED":
+            db.update_task(t["id"], state="READY")
+            return db.get_task(t["id"])
+        return None  # 이미 승격됐거나 이탈 — 체인은 사람 판단 대기
+    return None
 
 
 def answer(db: Db, task_id: int, question_id: str, answer_text: str) -> dict:
@@ -230,6 +334,9 @@ def complete(db: Db, task_id: int, cfg: Config | None = None) -> dict:
     db.update_task(task_id, state="DONE")
     result = db.get_task(task_id)
     result["merge"] = merge
+    # 체인 승격은 여기서 결정적으로 — DONE = 머지 완료 이후에만 다음 Task READY (§14)
+    nxt = _promote_next(db, result)
+    result["chain_next"] = nxt["id"] if nxt else None
     return result
 
 

@@ -38,13 +38,15 @@ ORC_TELEGRAM_TOKEN="<BotFather 토큰>" python3 -m orc telegram
 
 git workspace면 **브랜치 주차 규칙**이 자동 적용된다: spawn 전 `orc/task-{id}` 브랜치 보장(더티 트리면 거부), Run 후 HEAD 검증(이탈 시 `WORKSPACE_VIOLATION` 격리, 자동 복구 없음), `[orc-park]` 주차 커밋 + 트리 클린 검증. 손테스트: [docs/manual-test-parking.md](docs/manual-test-parking.md)
 
-MVP-1 단순화: 승인 흐름(PROPOSED/APPROVED) 생략, SEMANTIC 실패는 오퍼레이터 AI 대신 BLOCKED로 사용자 대기.
+MVP 단순화: 직접 추가한 Task는 곧바로 READY(PROPOSED는 플래너 산출 Task 전용), SEMANTIC 실패는 오퍼레이터 AI 대신 BLOCKED로 사용자 대기.
 
-**Telegram 어댑터**: REVIEW/BLOCKED 전이가 DB 아웃박스(`notifications`)에 남고, 어댑터가 드레인해 푸시한다(어댑터가 꺼져 있어도 유실 없음, REVIEW·SEMANTIC 실패 푸시에 에이전트 보고 summary 포함). NEEDS_INPUT 질문은 선택지 버튼으로 — 탭하면 `task answer`와 동일 경로로 READY 복귀, 데몬이 같은 세션 resume. 원격 명령: `/add <워크스페이스별명> [provider] <프롬프트>`(Task 투입), `/newws`(워크스페이스 생성+등록, 위치는 `workspace_root`), `/ws` `/list` `/show` `/answer` `/complete` `/unblock` `/cancel`. 보안은 chat ID 화이트리스트(`orc.json` `telegram.chat_ids`, 밖은 무응답+로그). 의존성 0(stdlib urllib로 Bot API 직접 호출). 손테스트: [docs/manual-test-telegram.md](docs/manual-test-telegram.md)
+**Telegram 어댑터**: REVIEW/BLOCKED 전이가 DB 아웃박스(`notifications`)에 남고, 어댑터가 드레인해 푸시한다(어댑터가 꺼져 있어도 유실 없음, REVIEW·SEMANTIC 실패 푸시에 에이전트 보고 summary 포함). NEEDS_INPUT 질문은 선택지 버튼으로 — 탭하면 `task answer`와 동일 경로로 READY 복귀, 데몬이 같은 세션 resume. 원격 명령: `/add <워크스페이스별명> [provider] <프롬프트>`(Task 투입), `/plan <별명> [provider] <목표+컨텍스트>`(플랜 Task — 줄바꿈 보존), `/approve <플랜id>`(계획 승인), `/newws`(워크스페이스 생성+등록, 위치는 `workspace_root`), `/ws` `/list` `/show` `/answer` `/complete` `/unblock` `/cancel`. 보안은 chat ID 화이트리스트(`orc.json` `telegram.chat_ids`, 밖은 무응답+로그). 의존성 0(stdlib urllib로 Bot API 직접 호출). 손테스트: [docs/manual-test-telegram.md](docs/manual-test-telegram.md)
 
 **완료 = 머지**: `task complete`(텔레그램 완료 버튼 포함)는 REVIEW 승인 시 task 브랜치를 base로 **클린 머지**한다(`[orc-merge]` 커밋). 충돌·더티 트리·같은 워크스페이스 RUNNING이면 머지하지 않고 REVIEW 유지 + 오류 반환 — 수동 수습 후 다시 complete하면 이미 머지된 브랜치는 건너뛴다 (판단은 사람, 결정적 git만 데몬 — P-001).
 
 **사용자 대면 언어**: `orc.json`의 `user_language`(기본 Korean)가 프로토콜에 주입되어 에이전트의 질문·보고 텍스트 언어를 강제한다.
+
+**플래너** (오퍼레이터 AI 두 번째 조각, v0.6 — [설계 §14](docs/design_snapshot_v0_1.md)): `/plan`(또는 `orc plan`)으로 목표+자유 컨텍스트를 던지면 플래너가 **일반 Task로** 실행되어 요구사항을 인터뷰한다(NEEDS_INPUT 왕복 무제한 — 프로토콜이 "많이 물을수록 좋다"로 지시, 이미 준 정보는 다시 묻지 않음). 산출된 plan.json이 유효하면 자식 Task들을 PROPOSED로 등록(+플랜 DONE, 한 트랜잭션)하고 계획 요약을 Task id와 함께 푸시한다. [전체 승인] 버튼(또는 `/approve`)으로 1번만 READY, 이후 **머지 완료마다 다음 seq가 자동 READY**(선형 체인, `complete()`에서 결정적으로). 승인 전 개별 제외는 `/cancel <id>`(체인이 건너뜀). plan.json 누락/불량·tasks 10개 초과는 `BLOCKED(PLAN_MISSING)` 격리(세션 보존 — unblock 시 같은 세션에서 재작성). 각 Task의 `done_criteria`는 구현 프롬프트와 리뷰어 프롬프트에 병합된다. 손테스트: [docs/manual-test-planner.md](docs/manual-test-planner.md)
 
 **리뷰어 에이전트** (오퍼레이터 AI 첫 조각, `orc/review.py`): git workspace Task가 REVIEW에 도달하면 데몬이 읽기 전용 리뷰어를 스폰 — diff·요구사항 검토 후 `review.json`에 APPROVE/REJECT + 소견 + 문제 목록을 보고하면 텔레그램으로 권고 푸시(승인 권고엔 완료 버튼). **최종 승인은 여전히 사람**. 판정 파일 원칙은 봉투와 동일(파일만 파싱, 불량이면 UNKNOWN), 읽기 전용 계약 위반(트리 오염·브랜치 이탈)은 주차 불변식 기준으로 결정적 원복 후 issues에 기록. 리뷰 실패는 흐름을 막지 않는다. 설정: `reviewer.enabled/provider/timeout_s`.
 
@@ -58,11 +60,15 @@ MVP-1 단순화: 승인 흐름(PROPOSED/APPROVED) 생략, SEMANTIC 실패는 오
 
 **리뷰어 에이전트** (2026-07-13): 구현 e2e 통과 — 실제 claude 구현 → 실제 claude 리뷰(APPROVE + 한국어 소견), 판정·알림·트리 클린·HEAD 유지 검증. REJECT/UNKNOWN 렌더링과 읽기 전용 위반 원복은 오프라인 검증.
 
+**플래너 구현 완료** (2026-07-13, 설계 §14 승인 → 구현): 오프라인 e2e 통과 — 가짜 에이전트로 인터뷰 왕복(버튼 답변)→plan.json→PROPOSED 3건 등록→개별 취소→승인→체인 승격(취소 건너뛰기)→전부 머지, 그리고 불량 plan(12 tasks) 격리→unblock→**같은 세션 resume**→유효 plan 재작성까지. 텔레그램 렌더링·멀티라인 /plan 파싱은 가짜 API로 검증. **실 에이전트+실봇 손테스트는 미실시**: [docs/manual-test-planner.md](docs/manual-test-planner.md)
+
 다음 작업 (우선순위 순):
 
-1. **플래너 (오퍼레이터 AI 2번째 조각)** — 설계 초안 작성됨, **사용자 승인 대기**: [design_snapshot_v0_1.md §14](docs/design_snapshot_v0_1.md). 요지: 플래너=특수 Task(기존 NEEDS_INPUT 왕복으로 인터뷰), plan.json → PROPOSED 체인 등록 → 일괄 승인 → DONE(머지) 시 다음 Task 자동 READY. 승인 후 구현 착수
+1. **플래너 손테스트** — 실제 claude/codex + 실봇으로 [manual-test-planner.md](docs/manual-test-planner.md) 수행 (데몬·어댑터 재시작 필요)
 2. SEMANTIC 실패 시 재계획 제안 (v0.7 — 현재 BLOCKED 대체 동작), APPROVE 시 자동 complete 정책
 3. Task 완료 조건(필수 산출물) 검증 (설계 §11 미결 0번), REVIEW 반려 → 같은 Task 피드백 루프 (§11 미결 7번)
+
+장기 방향(북극성): 자유 텍스트 → 상주 오퍼레이터 AI 라우팅 + 워크스페이스별 지식 저장소 — [design_snapshot_v0_1.md §15](docs/design_snapshot_v0_1.md), §6 데이터 이원화. 설계 결정 시 §15와 충돌하는지 확인.
 
 테스트 데이터(`var/`)는 지워도 됨 — 다음 실행 시 스키마 자동 재생성.
 

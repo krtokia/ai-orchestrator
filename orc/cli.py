@@ -27,6 +27,12 @@ def main(argv=None) -> int:
     show_p = sub.add_parser("show", help="기록된 Run 조회")
     show_p.add_argument("run_id", type=int)
 
+    plan_p = sub.add_parser("plan", help="플랜 Task 투입 (인터뷰 → plan.json → 승인 대기)")
+    plan_p.add_argument("goal", help="목표 + 자유 컨텍스트 (이미 정해진 결정을 함께 적으면 다시 묻지 않는다)")
+    plan_p.add_argument("--workspace", required=True)
+    plan_p.add_argument("--provider", default=None)
+    plan_p.add_argument("--base", default=None)
+
     daemon_p = sub.add_parser("daemon", help="데몬 실행 (복구 + READY 큐 처리 루프)")
     daemon_p.add_argument("--poll", type=float, default=2.0, help="폴링 주기(초)")
     daemon_p.add_argument("--once", action="store_true",
@@ -67,7 +73,8 @@ def main(argv=None) -> int:
     t_ans.add_argument("question_id")
     t_ans.add_argument("text")
 
-    for name, help_text in [("complete", "REVIEW → DONE"),
+    for name, help_text in [("complete", "REVIEW → DONE (+머지, 체인 승격)"),
+                            ("approve", "플랜 승인 — 체인 첫 Task READY"),
                             ("unblock", "BLOCKED → READY (수동 해제)"),
                             ("release", "RUNNING → READY (크래시 잔류 복구)"),
                             ("cancel", "Task 취소")]:
@@ -92,6 +99,17 @@ def main(argv=None) -> int:
 
     if args.command == "show":
         _print(db.get_run(args.run_id))
+        return 0
+
+    if args.command == "plan":
+        workspace = Path(args.workspace).resolve()
+        if not workspace.is_dir():
+            print(f"workspace not found: {workspace}", file=sys.stderr)
+            return 2
+        task_id = tasks.add(db, args.goal, workspace,
+                            args.provider or cfg.default_provider,
+                            base_branch=args.base, kind="plan")
+        _print(db.get_task(task_id))
         return 0
 
     if args.command == "daemon":
@@ -147,7 +165,8 @@ def _task_command(args, cfg, db) -> int:
         return 0
     if tc == "list":
         rows = db.list_tasks(args.state)
-        _print([{k: t[k] for k in ("id", "state", "provider", "block_reason",
+        _print([{k: t[k] for k in ("id", "state", "kind", "plan_id", "plan_seq",
+                                   "provider", "block_reason",
                                    "requeued", "transient_retries", "prompt")}
                 for t in rows])
         return 0
@@ -169,6 +188,9 @@ def _task_command(args, cfg, db) -> int:
         return 0
     if tc == "complete":
         _print(tasks.complete(db, args.task_id, cfg))
+        return 0
+    if tc == "approve":
+        _print(tasks.approve_plan(db, args.task_id))
         return 0
     if tc == "unblock":
         _print(tasks.unblock(db, args.task_id))

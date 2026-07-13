@@ -40,6 +40,37 @@ GIT_HYGIENE_NOTE = (
     " not committed."
 )
 
+PLAN_PROTOCOL = """
+--- PLANNER PROTOCOL ---
+You are a PLANNING agent. Your job is to interview the user and produce an
+execution plan. You MUST NOT implement anything or modify any file in the
+workspace (reading files to understand the project is allowed and encouraged).
+
+Interview policy (IMPORTANT): interview the user thoroughly via NEEDS_INPUT
+before finalizing the plan. Asking many questions is GOOD — the goal is a plan
+with no holes. Ask about anything ambiguous or unstated: scope, edge cases,
+priorities, constraints, tech choices, what "done" means. Prefer several short
+question rounds over guessing. Do NOT re-ask what the goal text below already
+answers — context may have been carried over from a prior conversation.
+
+When (and only when) the requirements are clear, write the plan as JSON to this
+exact absolute path:
+{plan_path}
+Format:
+  {{"goal": "<one-line goal summary>",
+   "tasks": [{{"prompt": "<full self-contained instruction for an implementer AI>",
+             "done_criteria": "<how to verify this task is complete>",
+             "provider": null}}]}}
+Rules:
+- 1 to 10 tasks, ordered. They run strictly one after another; task N+1 starts
+  only after task N is merged. Split so each task is independently mergeable.
+- Each "prompt" must be self-contained: the implementer AI sees ONLY that text
+  plus the repository — not this conversation. Include every decision made here.
+- "provider" is null (default) or one of: {providers}.
+Write the plan file BEFORE the status file. Then report TASK_DONE as instructed
+by the ORCHESTRATOR PROTOCOL (summary = one-line plan overview).
+"""
+
 REPORT_RETRY_PROMPT = (
     "You did not submit the required status file. Do not redo the task. "
     "Based on what you already did in this session, write the status file now, "
@@ -47,10 +78,17 @@ REPORT_RETRY_PROMPT = (
 )
 
 
+def plan_path(cfg: Config, task_id: int) -> Path:
+    """플랜 Task의 plan.json 경로 — Run이 아니라 Task 단위로 고정 (인터뷰 왕복
+    동안 경로가 흔들리지 않아야 한다)."""
+    return cfg.runs_dir / f"plan-task-{task_id:03d}.json"
+
+
 def execute_run(cfg: Config, db: Db, provider: str, task_prompt: str,
                 workspace: Path, timeout_s: int | None = None,
                 task_id: int | None = None,
-                resume_session_id: str | None = None) -> dict:
+                resume_session_id: str | None = None,
+                protocol_extra: str = "") -> dict:
     """Run 하나를 실행한다. resume_session_id가 있으면 기존 세션을 이어간다."""
     adapter = make_adapter(provider, cfg.providers.get(provider, {}))
     caps = adapter.capabilities()
@@ -73,6 +111,8 @@ def execute_run(cfg: Config, db: Db, provider: str, task_prompt: str,
         protocol += LANGUAGE_NOTE.format(language=cfg.user_language) + "\n"
     if gitspace.is_git_repo(workspace):
         protocol += GIT_HYGIENE_NOTE + "\n"
+    if protocol_extra:
+        protocol += protocol_extra
     ctx = TaskContext(
         run_id=run_id,
         prompt=task_prompt + "\n" + protocol,
