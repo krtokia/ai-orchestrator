@@ -25,6 +25,8 @@ It must be valid JSON in this form:
   TASK_DONE   - the task is fully done
   TASK_FAILED - you could not complete it (optionally add "reason_code")
   NEEDS_INPUT - you need an answer from the user (add "questions": [{{"id": "q1", "text": "...", "options": ["A","B"]}}]; omit "options" for free-form)
+"options" are mutually exclusive SINGLE choices (rendered as one-tap buttons).
+For multi-select, omit "options" and ask free-form, or split into one yes/no question per item.
 Writing the status file must be the last thing you do.
 """
 

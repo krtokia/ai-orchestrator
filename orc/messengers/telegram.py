@@ -13,6 +13,7 @@
 import fcntl
 import json
 import os
+import re
 import signal
 import time
 import urllib.error
@@ -26,6 +27,8 @@ from ..db import Db
 
 MAX_TEXT = 4000          # Telegram 한도 4096의 여유분
 PREVIEW = 60
+# 질문 메시지 본문에 박아둔 "/answer <task> <qid>" — 답장 답변의 파싱 앵커
+ANSWER_ANCHOR = re.compile(r"/answer (\d+) (\S+)")
 
 HELP = """orc 원격 명령:
 /add <워크스페이스> [claude|codex] <프롬프트> — Task 투입
@@ -43,7 +46,8 @@ HELP = """orc 원격 명령:
 /cancel <id> — Task 취소 (계획 승인 전 개별 제외에도 사용)
 
 질문(NEEDS_INPUT)·구현 완료(REVIEW)·차단(BLOCKED)·계획 제안은 자동 푸시된다.
-선택지가 있는 질문은 버튼으로 바로 답할 수 있다."""
+선택지 버튼은 단일 선택 — 탭하면 그 값으로 확정된다.
+자유 답변은 질문 메시지에 **답장**하면 된다 (/answer 없이)."""
 
 BLOCK_HINTS = {
     "NEEDS_INPUT": "질문에 답하면 데몬이 같은 세션으로 재개한다",
@@ -140,10 +144,14 @@ class TelegramMessenger:
         return resp["result"]
 
     def send(self, text: str, buttons: list | None = None,
-             chat_id: int | None = None) -> None:
+             chat_id: int | None = None, force_reply: bool = False) -> None:
         payload = {"text": text[:MAX_TEXT], "disable_web_page_preview": True}
         if buttons:
             payload["reply_markup"] = {"inline_keyboard": buttons}
+        elif force_reply:
+            # 자유 답변 질문: 폰에서 답장 모드가 자동으로 열린다
+            payload["reply_markup"] = {"force_reply": True,
+                                       "input_field_placeholder": "답변 입력…"}
         for cid in ([chat_id] if chat_id is not None else self.chat_ids):
             self.api("sendMessage", chat_id=cid, **payload)
 
@@ -190,12 +198,34 @@ class TelegramMessenger:
             return
         if not text:
             return
-        try:
-            reply = self.dispatch_command(text)
-        except tasks.TaskError as e:
-            reply = f"오류: {e}"
+        reply = None
+        if msg.get("reply_to_message") and not text.startswith("/"):
+            reply = self._answer_by_reply(msg, text)
+        if reply is None:
+            try:
+                reply = self.dispatch_command(text)
+            except tasks.TaskError as e:
+                reply = f"오류: {e}"
         self.send(reply, chat_id=chat_id)
         self._log(f"명령 처리: chat {chat_id} {_preview(text, 40)!r}")
+
+    def _answer_by_reply(self, msg: dict, text: str) -> str | None:
+        """질문 메시지에 답장 = 그 질문에 자유 답변. 답장 대상이 질문 메시지가
+        아니면 None을 돌려 일반 명령 경로로 넘긴다."""
+        src = msg["reply_to_message"].get("text") or ""
+        m = ANSWER_ANCHOR.search(src)
+        if not m:
+            return None
+        try:
+            task = tasks.answer(self.db, int(m.group(1)), m.group(2), text)
+        except tasks.TaskError as e:
+            return f"오류: {e}"
+        return self._answer_note(task)
+
+    def _answer_note(self, task: dict) -> str:
+        return (f"답변 저장 — Task {task['id']} {task['state']}"
+                + (" (남은 질문 있음)" if task["state"] == "BLOCKED"
+                   else ", 데몬이 재개한다"))
 
     def dispatch_command(self, text: str) -> str:
         parts = text.split()
@@ -222,9 +252,7 @@ class TelegramMessenger:
             if cmd == "/answer" and len(args) >= 3:
                 task = tasks.answer(self.db, int(args[0]), args[1],
                                     " ".join(args[2:]))
-                return (f"답변 저장 — Task {task['id']} {task['state']}"
-                        + (" (남은 질문 있음)" if task["state"] == "BLOCKED"
-                           else ", 데몬이 재개한다"))
+                return self._answer_note(task)
             if cmd == "/complete" and len(args) == 1:
                 task = tasks.complete(self.db, int(args[0]), self.cfg)
                 chain = (f"\n다음 계획 Task {task['chain_next']} 자동 READY"
@@ -498,12 +526,14 @@ class TelegramMessenger:
     def _push_question(self, q: dict) -> None:
         qid = q["question_id"] or str(q["id"])
         options = json.loads(q["options"] or "[]")
+        # "/answer <task> <qid>" 표기는 답장 파싱의 앵커이기도 하다 — 형식 유지
         text = (f"[{qid}] {q['question_text']}\n"
-                f"자유 답변: /answer {q['task_id']} {qid} <내용>")
+                f"이 메시지에 답장하면 답변 등록 (또는 /answer"
+                f" {q['task_id']} {qid} <내용>)")
         buttons = [[{"text": _preview(str(o), 48),
                      "callback_data": f"ans:{q['id']}:{i}"}]
                    for i, o in enumerate(options)] or None
-        self.send(text, buttons=buttons)
+        self.send(text, buttons=buttons, force_reply=not buttons)
 
     def _log(self, msg: str) -> None:
         ts = datetime.now().strftime("%H:%M:%S")
