@@ -25,6 +25,8 @@ python3 -m orc show <run_id>
 ORC_TELEGRAM_TOKEN="<BotFather 토큰>" python3 -m orc telegram
 ```
 
+현재 데몬·어댑터는 detached로 상주 중 (`setsid nohup ... &`, 로그: `var/daemon.log`, `var/telegram.log`). 재시작: `pgrep -f "^python3 -m orc daemon"`(앵커 필수 — 따옴표 없는 pkill은 자기 셸을 잡는다)로 PID 찾아 SIGTERM 후 재기동. 코드 수정은 재시작해야 반영된다.
+
 검증된 흐름 (실제 spawn e2e):
 - READY → RUNNING → REVIEW → DONE (양 공급자 SUCCEEDED)
 - NEEDS_INPUT → BLOCKED(질문 저장) → answer → READY(복귀 우선) → **같은 세션 resume** → REVIEW
@@ -58,9 +60,9 @@ MVP-1 단순화: 승인 흐름(PROPOSED/APPROVED) 생략, SEMANTIC 실패는 오
 
 다음 작업 (우선순위 순):
 
-1. 메인 오퍼레이터 AI (SEMANTIC 실패 시 재계획 제안 — 현재 BLOCKED 대체 동작. 리뷰어 신뢰가 쌓이면 "APPROVE 시 자동 complete" 정책도 이 단계에서)
-2. Task 완료 조건(필수 산출물) 검증 (설계 §11 미결 0번)
-3. REVIEW 반려 → 같은 Task 피드백 루프 (현재는 반려 시 후속 Task로 보완 — 설계 §11 미결 7번)
+1. **플래너 (오퍼레이터 AI 2번째 조각)** — 설계 초안 작성됨, **사용자 승인 대기**: [design_snapshot_v0_1.md §14](docs/design_snapshot_v0_1.md). 요지: 플래너=특수 Task(기존 NEEDS_INPUT 왕복으로 인터뷰), plan.json → PROPOSED 체인 등록 → 일괄 승인 → DONE(머지) 시 다음 Task 자동 READY. 승인 후 구현 착수
+2. SEMANTIC 실패 시 재계획 제안 (v0.7 — 현재 BLOCKED 대체 동작), APPROVE 시 자동 complete 정책
+3. Task 완료 조건(필수 산출물) 검증 (설계 §11 미결 0번), REVIEW 반려 → 같은 Task 피드백 루프 (§11 미결 7번)
 
 테스트 데이터(`var/`)는 지워도 됨 — 다음 실행 시 스키마 자동 재생성.
 
