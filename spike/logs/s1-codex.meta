@@ -1,0 +1,9 @@
+cmd: codex exec --json --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox $'Create a file named hello.txt in the current directory containing exactly this single line: HELLO_FROM_SPIKE_S1_codex\nThen stop.'
+workdir: /data/project/ai-ochestrator/spike/sandbox/s1-codex
+timeout_s: 300
+started_at: 2026-07-13T09:23:42+09:00
+exit_code: 0
+duration_ms: 26622
+ended_at: 2026-07-13T09:24:08+09:00
+artifact_exists: yes
+artifact_content_match: yes

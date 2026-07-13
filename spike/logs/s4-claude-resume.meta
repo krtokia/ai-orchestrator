@@ -1,0 +1,7 @@
+cmd: claude -p --output-format json --permission-mode bypassPermissions --resume a50aa5ad-0656-454a-98d9-7650f1452bab You\ were\ interrupted.\ Skip\ the\ sleep\ entirely.\ Just\ create\ a\ file\ named\ recovered.txt\ containing\ RECOVERED\ and\ stop.
+workdir: /data/project/ai-ochestrator/spike/sandbox/s4-claude
+timeout_s: 300
+started_at: 2026-07-13T09:29:37+09:00
+exit_code: 0
+duration_ms: 13506
+ended_at: 2026-07-13T09:29:51+09:00

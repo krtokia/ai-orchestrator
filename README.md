@@ -1,0 +1,69 @@
+# ai-orchestrator
+
+CLI AI 에이전트(Claude Code, Codex CLI, …)를 오케스트레이션하는 데몬. 설계는 [docs/design_snapshot_v0_1.md](docs/design_snapshot_v0_1.md)(현재 v0.5), 판단 기준은 [docs/principles-v0_1.md](docs/principles-v0_1.md).
+
+## 현재 상태: MVP-1 (데몬 + Task 큐 + 단일 Run 수직 슬라이스)
+
+```bash
+# 데몬 (복구 + READY 큐 자동 처리)
+python3 -m orc daemon [--poll 2] [--once] [--recover-only]
+
+# Task 큐 (기본 흐름)
+python3 -m orc task add "태스크 프롬프트" --workspace <대상 디렉터리> [--provider claude|codex]
+python3 -m orc task next                  # 다음 READY 실행 (쓰기 슬롯 1개)
+python3 -m orc task list [--state BLOCKED]
+python3 -m orc task show <id>             # 상세 + 열린 질문
+python3 -m orc task answer <id> <qid> "답변"   # NEEDS_INPUT 답변 → READY 복귀(우선)
+python3 -m orc task complete <id>         # REVIEW → DONE
+python3 -m orc task unblock|release|cancel <id>
+
+# ad-hoc 단발 실행 (Task 없이)
+python3 -m orc run "프롬프트" --workspace <디렉터리>
+python3 -m orc show <run_id>
+
+# Telegram 어댑터 (데몬과 별도 프로세스로 상주)
+ORC_TELEGRAM_TOKEN="<BotFather 토큰>" python3 -m orc telegram
+```
+
+검증된 흐름 (실제 spawn e2e):
+- READY → RUNNING → REVIEW → DONE (양 공급자 SUCCEEDED)
+- NEEDS_INPUT → BLOCKED(질문 저장) → answer → READY(복귀 우선) → **같은 세션 resume** → REVIEW
+- TIMED_OUT → 트리 kill(고아 0) → READY 재시도(상한 2회, 세션 resume 이어가기) → 초과 시 BLOCKED
+- UNKNOWN(상태 파일 누락) → 같은 세션에 보고 재요청 1회 → 그래도 없으면 BLOCKED(RESULT_ENVELOPE_MISSING)
+- SPAWN_ERROR → 봉투 없이 FAILED/TRANSIENT 기록
+
+데몬은 시작 시 **RUNNING 잔류를 복구**한다: 선기록 PID의 프로세스 트리 정리 → `INTERRUPTED` 기록(재시도 카운트 미소모) → READY 복귀(세션 보존 시 다음 Run은 resume). 중복 실행은 `var/daemon.lock`으로 방지, SIGTERM/SIGINT는 현재 Run 완료 후 종료. 무인 전제 실패(더티 트리 등)는 `BLOCKED(PRECONDITION_FAILED)`로 격리해 핫루프를 막는다. 손테스트: [docs/manual-test-daemon.md](docs/manual-test-daemon.md)
+
+git workspace면 **브랜치 주차 규칙**이 자동 적용된다: spawn 전 `orc/task-{id}` 브랜치 보장(더티 트리면 거부), Run 후 HEAD 검증(이탈 시 `WORKSPACE_VIOLATION` 격리, 자동 복구 없음), `[orc-park]` 주차 커밋 + 트리 클린 검증. 손테스트: [docs/manual-test-parking.md](docs/manual-test-parking.md)
+
+MVP-1 단순화: 승인 흐름(PROPOSED/APPROVED) 생략, SEMANTIC 실패는 오퍼레이터 AI 대신 BLOCKED로 사용자 대기.
+
+**Telegram 어댑터**: REVIEW/BLOCKED 전이가 DB 아웃박스(`notifications`)에 남고, 어댑터가 드레인해 푸시한다(어댑터가 꺼져 있어도 유실 없음). NEEDS_INPUT 질문은 선택지 버튼으로 — 탭하면 `task answer`와 동일 경로로 READY 복귀, 데몬이 같은 세션 resume. `/list` `/show` `/answer` `/complete` `/unblock` `/cancel` 원격 명령 지원. 보안은 chat ID 화이트리스트(`orc.json` `telegram.chat_ids`, 밖은 무응답+로그). 의존성 0(stdlib urllib로 Bot API 직접 호출). 손테스트: [docs/manual-test-telegram.md](docs/manual-test-telegram.md)
+
+## 진행 현황과 다음 작업
+
+완료 (손테스트까지): 봉투 계약 / Task 큐·상태 전이 / 브랜치 주차 / 데몬·크래시 복구(복구 주차 포함) / Telegram 어댑터(버튼 답변·자유 답변·밀린 알림 실봇 왕복 검증, 2026-07-13).
+
+진행 중: 게시판 통합 테스트 (P2 엔진 완주 — 실제 git 프로젝트에서 질문 왕복·주차·머지·두 공급자 한 사이클): [docs/manual-test-board.md](docs/manual-test-board.md)
+
+다음 작업 (우선순위 순):
+
+1. Codex 세션 ID 실행 중 선기록 (현재 종료 후 회수 — `orc/adapters/codex_cli.py`의 TODO)
+2. 메인 오퍼레이터 AI (SEMANTIC 실패 시 재계획 제안 — 현재 BLOCKED 대체 동작)
+3. Task 완료 조건(필수 산출물) 검증 (설계 §11 미결 0번)
+
+테스트 데이터(`var/`)는 지워도 됨 — 다음 실행 시 스키마 자동 재생성.
+
+## 구조
+
+- `orc/daemon.py` — 폴링 루프, 시작 복구(INTERRUPTED), 락, 소프트 스톱
+- `orc/tasks.py` — Task 상태 전이 엔진: 쓰기 슬롯, 큐 정책(복귀 우선), 재시도 상한, 세션 연속성(답변·중단 재개는 resume, 세션 소실 시 새 Run 폴백)
+- `orc/gitspace.py` — 브랜치·주차 규칙 (결정적 git 명령만, 에이전트에게 브랜치 지시 안 함)
+- `orc/core.py` — Run 오케스트레이션: 프롬프트에 상태 파일 프로토콜 주입, UNKNOWN 재요청, run_state 판정
+- `orc/adapters/` — 공급자 어댑터 (`base.py`에 spawn 불변식: setsid, 트리 kill, stdin 차단, 권한 모드 강제)
+- `orc/messengers/` — 메신저 어댑터 (아웃박스 소비 + 입력→Task 명령 매핑 계약. 현재 `telegram.py`, Slack/자체 앱은 같은 계약의 구현체로 추가)
+- `orc/envelope.py` — 봉투 계약과 상태 파일 파싱 (stdout 구제 금지)
+- `orc/db.py` — SQLite 운영 장부
+- `orc.json` — 설정 (경로는 설정 파일 위치 기준)
+- `var/` — 운영 데이터 (DB, Run별 로그). 커밋 대상 아님
+- `spike/` — Phase 0 생존성 스파이크 (버리는 코드, 판정 근거 로그 보존). 결과: [docs/spike-verdict.md](docs/spike-verdict.md)

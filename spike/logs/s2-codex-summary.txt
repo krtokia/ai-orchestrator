@@ -1,0 +1,12 @@
+== S2 aggregate (codex, N=10) ==
+run 1: exit=0 exists=1 valid=1 claim_ok=1
+run 2: exit=0 exists=1 valid=1 claim_ok=1
+run 3: exit=0 exists=1 valid=1 claim_ok=1
+run 4: exit=0 exists=1 valid=1 claim_ok=1
+run 5: exit=0 exists=1 valid=1 claim_ok=1
+run 6: exit=0 exists=1 valid=1 claim_ok=1
+run 7: exit=0 exists=1 valid=1 claim_ok=1
+run 8: exit=0 exists=1 valid=1 claim_ok=1
+run 9: exit=0 exists=1 valid=1 claim_ok=1
+run 10: exit=0 exists=1 valid=1 claim_ok=1
+status_json_complete: 10/10 (missing rate: 0/10)

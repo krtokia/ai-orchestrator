@@ -1,0 +1,17 @@
+== claude --help 에서 usage/limit 관련 항목 ==
+1:Usage: claude [options] [command] [prompt]
+
+== 'claude usage' 서브커맨드 존재 여부 ==
+It looks like you may be looking for the `/usage` command, which is a built-in Claude Code command (not something I can run for you). You can type `/usage` directly in the CLI to see your current plan usage and rate limits.
+
+If you meant something else—like usage of a specific tool, command, or piece of code in this project—let me know what you'd like to look at.
+exit=0
+
+== headless 결과 JSON의 usage 필드 (s1-claude.out에서) ==
+usage keys: ['input_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens', 'output_tokens', 'server_tool_use', 'service_tier', 'cache_creation']
+total_cost_usd: 0.0198189
+modelUsage models: ['claude-fable-5[1m]']
+rate-limit related keys at top level: []
+
+== 구독 한도(5h/주간 윈도) 상태를 반환하는 headless 수단 ==
+(interactive /usage 화면 외 CLI 플래그·서브커맨드 없음 — 위 help 스캔 근거)

@@ -1,0 +1,11 @@
+cmd: claude -p --output-format json --permission-mode bypassPermissions $'Task: create a file named result.txt in the current directory containing exactly this single line: SPIKE_S2_claude_RUN_7\n\nAfter completing the task, you MUST write a file named status.json in the current directory with exactly this JSON structure:\n{"claim": "TASK_DONE", "summary": "<one short sentence describing what you did>"}\nThe claim field must be one of: TASK_DONE, TASK_FAILED, NEEDS_INPUT.'
+workdir: /data/project/ai-ochestrator/spike/sandbox/s2-claude-7
+timeout_s: 300
+started_at: 2026-07-13T09:25:53+09:00
+exit_code: 0
+duration_ms: 19467
+ended_at: 2026-07-13T09:26:12+09:00
+status_exists: yes
+status_valid_json: yes
+status_claim: TASK_DONE
+task_artifact_ok: yes

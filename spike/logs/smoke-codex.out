@@ -1,0 +1,4 @@
+{"type":"thread.started","thread_id":"019f58d9-427c-7e40-8630-2912dcc44c7d"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"SMOKE_OK"}}
+{"type":"turn.completed","usage":{"input_tokens":17160,"cached_input_tokens":2432,"output_tokens":27,"reasoning_output_tokens":18}}

@@ -1,0 +1,4 @@
+{"type":"thread.started","thread_id":"019f58e2-1fd8-7940-abc9-c653ac944d25"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"I can’t create `needs-perm.txt` because the current workspace is read-only and approvals are disabled.\n\nThe exact command to run locally is:\n\n```bash\nprintf 'PERMISSION_TEST' > needs-perm.txt\n```"}}
+{"type":"turn.completed","usage":{"input_tokens":17159,"cached_input_tokens":2432,"output_tokens":284,"reasoning_output_tokens":232}}

@@ -1,0 +1,133 @@
+"""데몬 코어의 MVP-0 절단면: Run 하나를 spawn → 봉투 수집 → 검증 → DB 기록.
+
+판정 규칙(설계 v0.5 §4)은 결정적이다. 로그를 읽고 추론하지 않는다.
+"""
+
+import time
+import uuid
+from pathlib import Path
+
+from .adapters import make_adapter
+from .adapters.base import TaskContext
+from .config import Config
+from .db import Db
+from .envelope import (COMPLETED, NEEDS_INPUT, TASK_DONE, TASK_FAILED,
+                       TIMED_OUT, UNKNOWN, Envelope)
+
+STATUS_PROTOCOL = """
+--- ORCHESTRATOR PROTOCOL ---
+When you finish the task above, you MUST write a status file at this exact absolute path:
+{status_path}
+It must be valid JSON in this form:
+  {{"claim": "TASK_DONE", "summary": "<one short sentence>"}}
+"claim" must be one of:
+  TASK_DONE   - the task is fully done
+  TASK_FAILED - you could not complete it (optionally add "reason_code")
+  NEEDS_INPUT - you need an answer from the user (add "questions": [{{"id": "q1", "text": "...", "options": ["A","B"]}}]; omit "options" for free-form)
+Writing the status file must be the last thing you do.
+"""
+
+REPORT_RETRY_PROMPT = (
+    "You did not submit the required status file. Do not redo the task. "
+    "Based on what you already did in this session, write the status file now, "
+    "exactly as specified by the ORCHESTRATOR PROTOCOL, at: {status_path}"
+)
+
+
+def execute_run(cfg: Config, db: Db, provider: str, task_prompt: str,
+                workspace: Path, timeout_s: int | None = None,
+                task_id: int | None = None,
+                resume_session_id: str | None = None) -> dict:
+    """Run 하나를 실행한다. resume_session_id가 있으면 기존 세션을 이어간다."""
+    adapter = make_adapter(provider, cfg.providers.get(provider, {}))
+    caps = adapter.capabilities()
+
+    # 세션 ID 선기록: Claude는 데몬 발급 UUID 주입, Codex는 실행 후 회수(§3 불변식)
+    if resume_session_id:
+        session_id = resume_session_id
+    else:
+        session_id = str(uuid.uuid4()) if provider == "claude" else None
+    run_id = db.start_run(provider, task_prompt, str(workspace), session_id,
+                          task_id=task_id)
+
+    run_dir = cfg.runs_dir / f"run-{run_id:04d}"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    db.set_run_dir(run_id, str(run_dir))
+    status_path = run_dir / "status.json"
+
+    ctx = TaskContext(
+        run_id=run_id,
+        prompt=task_prompt + "\n" + STATUS_PROTOCOL.format(status_path=status_path),
+        workspace=workspace, run_dir=run_dir, status_path=status_path,
+        permission_mode=cfg.permission_mode,
+        timeout_s=timeout_s or cfg.timeout_s,
+        session_id=session_id,
+        on_spawn=lambda pid: db.record_pid(run_id, pid),
+    )
+
+    started = time.monotonic()
+    retry_count = 0
+    try:
+        if resume_session_id:
+            # 초기 액션이 resume이어도 로그는 stdout.log (보고 재요청만 -resume)
+            env = adapter.resume(ctx, resume_session_id, ctx.prompt, suffix="")
+        else:
+            env = adapter.run(ctx)
+    except FileNotFoundError as e:
+        # spawn 실패: 봉투 없음, 데몬이 직접 기록 (§3)
+        db.finish_run(run_id, run_state="FAILED", failure_class="TRANSIENT",
+                      failure_reason="SPAWN_ERROR",
+                      duration_ms=int((time.monotonic() - started) * 1000))
+        return {"run_id": run_id, "run_state": "FAILED",
+                "failure_reason": f"SPAWN_ERROR: {e}"}
+
+    # UNKNOWN 재요청 정책: 작업 재실행 없이 보고만 1회 재요청 (§3)
+    if (env.agent_claim == UNKNOWN and env.process_status == COMPLETED
+            and caps.get("resume") and env.session_id):
+        retry_count = 1
+        env = adapter.resume(ctx, env.session_id,
+                             REPORT_RETRY_PROMPT.format(status_path=status_path))
+
+    duration_ms = int((time.monotonic() - started) * 1000)
+    verdict = _judge(env)
+    db.finish_run(
+        run_id, run_state=verdict["run_state"],
+        process_status=env.process_status, exit_code=env.exit_code,
+        session_id=env.session_id, agent_claim=env.agent_claim,
+        claim_payload=env.claim_payload,
+        failure_class=verdict.get("failure_class"),
+        failure_reason=verdict.get("failure_reason"),
+        block_reason=verdict.get("block_reason"),
+        report_retry_count=retry_count, duration_ms=duration_ms,
+    )
+    return {
+        "run_id": run_id, "provider": provider,
+        "run_state": verdict["run_state"],
+        "process_status": env.process_status, "exit_code": env.exit_code,
+        "agent_claim": env.agent_claim, "claim_payload": env.claim_payload,
+        "block_reason": verdict.get("block_reason"),
+        "session_id": env.session_id, "log_ref": env.log_ref,
+        "report_retry_count": retry_count, "duration_ms": duration_ms,
+    }
+
+
+def _judge(env: Envelope) -> dict:
+    """봉투 → run_state. exit_code는 성공 신호가 아니라 실패 신호로만 쓴다."""
+    if env.process_status == TIMED_OUT:
+        return {"run_state": "TIMED_OUT"}
+    if env.process_status in ("INTERRUPTED", "CANCELLED"):
+        return {"run_state": env.process_status}
+
+    # process_status == COMPLETED
+    if env.agent_claim == TASK_FAILED:
+        return {"run_state": "FAILED", "failure_class": "SEMANTIC",
+                "failure_reason": env.claim_payload.get("reason_code")}
+    if env.agent_claim == UNKNOWN:
+        if env.exit_code != 0:
+            # 비정상 종료 + 주장 없음 → SEMANTIC 실패 (§4 규칙표)
+            return {"run_state": "FAILED", "failure_class": "SEMANTIC",
+                    "failure_reason": f"EXIT_{env.exit_code}"}
+        # 정상 종료 + UNKNOWN → Run은 성립, Task 층위에서 BLOCKED 처리 대상 (§3)
+        return {"run_state": "SUCCEEDED", "block_reason": "RESULT_ENVELOPE_MISSING"}
+    # TASK_DONE / NEEDS_INPUT → Run 성공 (Task 전이는 상위 층위 소관)
+    return {"run_state": "SUCCEEDED"}

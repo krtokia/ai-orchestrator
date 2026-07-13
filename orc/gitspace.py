@@ -1,0 +1,114 @@
+"""브랜치와 주차 규칙 (설계 v0.5 §4).
+
+전부 결정적 git 명령이다. 데몬(여기서는 tasks 층)이 직접 수행하고 검증하며,
+에이전트 프롬프트에 브랜치 지시를 넣지 않는다 (P-001).
+"""
+
+import os
+import subprocess
+from pathlib import Path
+
+# 미완 병합류 상태 마커 — 존재하면 데몬은 판단하지 않고 격리한다 (P-001)
+UNFINISHED_MARKERS = ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REBASE_HEAD",
+                      "rebase-merge", "rebase-apply", "BISECT_LOG"]
+
+
+class GitError(Exception):
+    pass
+
+
+def _git(ws: Path, *args: str) -> str:
+    p = subprocess.run(["git", "-C", str(ws), *args],
+                       capture_output=True, text=True)
+    if p.returncode != 0:
+        raise GitError(f"git {' '.join(args)} 실패: {p.stderr.strip()}")
+    return p.stdout.strip()
+
+
+def _git_ok(ws: Path, *args: str) -> bool:
+    return subprocess.run(["git", "-C", str(ws), *args],
+                          capture_output=True).returncode == 0
+
+
+def is_git_repo(ws: Path) -> bool:
+    return _git_ok(ws, "rev-parse", "--git-dir")
+
+
+def branch_name(task_id: int) -> str:
+    return f"orc/task-{task_id:03d}"
+
+
+def current_branch(ws: Path) -> str:
+    return _git(ws, "rev-parse", "--abbrev-ref", "HEAD")
+
+
+def ensure_task_branch(ws: Path, task_id: int, base_branch: str) -> str:
+    """spawn 전 보장: 깨끗한 트리에서 전용 브랜치 checkout. 없으면 base에서 생성."""
+    dirty = _git(ws, "status", "--porcelain")
+    if dirty:
+        raise GitError(
+            "작업 트리가 깨끗하지 않다 — 주차되지 않은 외부 변경이 있다. "
+            f"수동으로 커밋/스태시 후 재시도:\n{dirty}")
+    branch = branch_name(task_id)
+    if _git_ok(ws, "rev-parse", "--verify", f"refs/heads/{branch}"):
+        _git(ws, "checkout", branch)
+    else:
+        if not _git_ok(ws, "rev-parse", "--verify", f"refs/heads/{base_branch}"):
+            raise GitError(f"base 브랜치 '{base_branch}' 없음")
+        _git(ws, "checkout", "-b", branch, base_branch)
+    return branch
+
+
+def git_dir(ws: Path) -> Path:
+    out = Path(_git(ws, "rev-parse", "--git-dir"))
+    return out if out.is_absolute() else (ws / out)
+
+
+def unfinished_state(ws: Path) -> str | None:
+    """미완 merge/rebase 등 상태 마커. 파일 존재 검사라 결정적."""
+    gd = git_dir(ws)
+    for marker in UNFINISHED_MARKERS:
+        if (gd / marker).exists():
+            return marker
+    return None
+
+
+def stale_index_lock(ws: Path) -> Path | None:
+    lock = git_dir(ws) / "index.lock"
+    return lock if lock.exists() else None
+
+
+def git_process_in(ws: Path) -> bool:
+    """workspace를 cwd로 갖는 git 프로세스가 있는가 (/proc 관측)."""
+    root = str(Path(ws).resolve())
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        try:
+            with open(f"/proc/{entry}/cmdline", "rb") as f:
+                argv0 = f.read().split(b"\0", 1)[0].decode(errors="replace")
+            if os.path.basename(argv0) != "git":
+                continue
+            cwd = os.readlink(f"/proc/{entry}/cwd")
+        except OSError:
+            continue
+        if cwd == root or cwd.startswith(root + "/"):
+            return True
+    return False
+
+
+def park(ws: Path, task_id: int, run_id: int, reason: str) -> dict:
+    """주차 커밋: add -A → (변경 있으면) commit → porcelain 빈 값 검증."""
+    _git(ws, "add", "-A")
+    committed = False
+    sha = None
+    if _git(ws, "status", "--porcelain"):
+        msg = (f"[orc-park] task-{task_id:03d} run-{run_id:03d}\n"
+               f"block_reason: {reason}")
+        _git(ws, "commit", "-m", msg)
+        committed = True
+        sha = _git(ws, "rev-parse", "--short", "HEAD")
+    leftover = _git(ws, "status", "--porcelain")
+    if leftover:
+        raise GitError(f"주차 후에도 트리가 깨끗하지 않다:\n{leftover}")
+    return {"committed": committed, "sha": sha, "branch": current_branch(ws)}

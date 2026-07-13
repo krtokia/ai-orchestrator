@@ -1,0 +1,17 @@
+{
+  "db_path": "var/orc.db",
+  "runs_dir": "var/runs",
+  "default_provider": "claude",
+  "permission_mode": "bypass",
+  "timeout_s": 1800,
+  "providers": {
+    "claude": {"bin": "claude", "model": null},
+    "codex": {"bin": "codex", "model": null}
+  },
+  "telegram": {
+    "token": null,
+    "token_env": "ORC_TELEGRAM_TOKEN",
+    "chat_ids": [],
+    "poll_timeout_s": 5
+  }
+}

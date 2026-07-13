@@ -1,0 +1,19 @@
+main_pid: 13415
+child_sleep_observed_before_kill: yes
+--- process tree before kill ---
+    PID    PPID    PGID STAT     ELAPSED CMD
+  13431   13415    8192 Sl         00:10 /home/krtokia/.local/share/pnpm/global/5/.pnpm/@openai+codex@0.129.0-linux-x64/node_modules/@openai/codex/vendor/x86_64-unknown-linux-musl/codex/codex exec --json --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox First run this exact shell command: sleep 300 && echo SPIKE_S4_codex_13407 After it finishes, create a file named after-sleep.txt containing DONE. Do not skip the sleep.
+    PID    PPID    PGID STAT CMD
+  13415   13407    8192 Sl   node /home/krtokia/.local/share/pnpm/global/5/.pnpm/@openai+codex@0.129.0/node_modules/@openai/codex/bin/codex.js exec --json --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox First run this exact shell command: sleep 300 && echo SPIKE_S4_codex_13407 After it finishes, create a file named after-sleep.txt containing DONE. Do not skip the sleep.
+--- sleep processes before kill ---
+13705 sleep 300
+sigterm_result: exited within 10s of SIGTERM
+waited_exit_code: 0
+--- orphan check (3s after kill) ---
+orphans_found: yes
+13705 sleep 300
+(orphans killed by spike script for cleanup)
+leftover_provider_procs: none
+session_id_for_resume: 019f58e1-9495-7ef2-b08f-0a3e3cf0c356
+resume_exit_code: 0
+recovered_artifact: yes

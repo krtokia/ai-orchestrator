@@ -1,0 +1,15 @@
+main_pid: 11360
+child_sleep_observed_before_kill: yes
+--- process tree before kill ---
+    PID    PPID    PGID STAT     ELAPSED CMD
+    PID    PPID    PGID STAT CMD
+  11360   11351    8145 Rl   node /home/krtokia/.local/share/pnpm/global/5/.pnpm/@anthropic-ai+claude-code@2.1.31/node_modules/@anthropic-ai/claude-code/cli.js -p --output-format json --permission-mode bypassPermissions --session-id 6e0cfb03-0361-49d8-9a3a-d2582aa2997b First run this exact shell command: sleep 300 && echo SPIKE_S4_claude_11351 After it finishes, create a file named after-sleep.txt containing DONE. Do not skip the sleep.
+11360 node /home/krtokia/.local/share/pnpm/global/5/.pnpm/@anthropic-ai+claude-code@2.1.31/node_modules/@anthropic-ai/claude-code/cli.js -p --output-format json --permission-mode bypassPermissions --session-id 6e0cfb03-0361-49d8-9a3a-d2582aa2997b First run this exact shell command: sleep 300 && echo SPIKE_S4_claude_11351 After it finishes, create a file named after-sleep.txt containing DONE. Do not skip the sleep.
+sigterm_result: exited within 10s of SIGTERM
+waited_exit_code: 143
+--- orphan check (3s after kill) ---
+orphans_found: no
+leftover_provider_procs: none
+session_id_for_resume: 6e0cfb03-0361-49d8-9a3a-d2582aa2997b
+resume_exit_code: 1
+recovered_artifact: no

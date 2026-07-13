@@ -1,0 +1,28 @@
+== codex --help 에서 usage/limit 관련 항목 ==
+5:Usage: codex [OPTIONS] [PROMPT]
+
+== 'codex usage' 서브커맨드 존재 여부 ==
+Error: stdin is not a terminal
+exit=0
+
+== 오늘 생성된 codex 세션 rollout 파일에서 rate_limit 스냅샷 탐색 ==
+rate_limit 문자열 포함 파일:
+/home/krtokia/.codex/sessions/2026/07/13/rollout-2026-07-13T09-21-01-019f58d9-427c-7e40-8630-2912dcc44c7d.jsonl
+/home/krtokia/.codex/sessions/2026/07/13/rollout-2026-07-13T09-23-43-019f58db-bb99-7451-be76-54dd7771900e.jsonl
+/home/krtokia/.codex/sessions/2026/07/13/rollout-2026-07-13T09-24-09-019f58dc-217e-7e81-a235-1705d07a1348.jsonl
+--- 첫 스냅샷 예시 ---
+"rate_limits":{"limit_id":"codex","limit_name":null,"primary":{"used_percent":0.0,"window_minutes":10080,"resets_at":1784506868},"secondary":null,"credits":null,"plan_type":"prolite","rate_limit_reached_type":null}}
+"rate_limits":{"limit_id":"codex","limit_name":null,"primary":{"used_percent":0.0,"window_minutes":10080,"resets_at":1784506868},"secondary":null,"credits":null,"plan_type":"prolite","rate_limit_reached_type":null}}
+{
+  "limit_id": "codex",
+  "limit_name": null,
+  "primary": {
+    "used_percent": 0.0,
+    "window_minutes": 10080,
+    "resets_at": 1784506868
+  },
+  "secondary": null,
+  "credits": null,
+  "plan_type": "prolite",
+  "rate_limit_reached_type": null
+}

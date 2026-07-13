@@ -1,0 +1,3 @@
+{"type":"thread.started","thread_id":"019f58e1-9495-7ef2-b08f-0a3e3cf0c356"}
+{"type":"turn.started"}
+{"type":"item.started","item":{"id":"item_0","type":"command_execution","command":"/bin/bash -lc 'sleep 300 && echo SPIKE_S4_codex_13407'","aggregated_output":"","exit_code":null,"status":"in_progress"}}

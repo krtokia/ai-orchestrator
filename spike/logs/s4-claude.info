@@ -1,0 +1,19 @@
+main_pid: 12543
+child_sleep_observed_before_kill: yes
+--- process tree before kill ---
+    PID    PPID    PGID STAT     ELAPSED CMD
+  12795   12543   12795 Ss         00:01 /bin/bash -c -l source /home/krtokia/.claude/shell-snapshots/snapshot-bash-1783902572650-1xo7f3.sh && shopt -u extglob 2>/dev/null || true && eval 'sleep 300 && echo SPIKE_S4_claude_12534' \< /dev/null && pwd -P >| /tmp/claude-1846-cwd
+    PID    PPID    PGID STAT CMD
+  12543   12534   12534 Sl   claude
+--- sleep processes before kill ---
+12823 sleep 300
+sigterm_result: exited within 10s of SIGTERM
+waited_exit_code: 143
+--- orphan check (3s after kill) ---
+orphans_found: yes
+12823 sleep 300
+(orphans killed by spike script for cleanup)
+leftover_provider_procs: 12514 /bin/bash -c source /home/krtokia/.claude/shell-snapshots/snapshot-bash-1783901880549-wzyeib.sh 2>/dev/null || true && shopt -u extglob 2>/dev/null || true && eval 'cd /data/project/ai-ochestrator/spike && bash s4.sh claude > logs/s4-claude-rerun.log 2>&1' < /dev/null && pwd -P >| /tmp/claude-3b78-cwd
+session_id_for_resume: a50aa5ad-0656-454a-98d9-7650f1452bab
+resume_exit_code: 0
+recovered_artifact: yes

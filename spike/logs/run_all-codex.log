@@ -1,0 +1,47 @@
+[2026-07-13T09:23:42+09:00] S1 codex
+[2026-07-13T09:24:08+09:00] S2 codex (10 runs)
+== S2 aggregate (codex, N=10) ==
+run 1: exit=0 exists=1 valid=1 claim_ok=1
+run 2: exit=0 exists=1 valid=1 claim_ok=1
+run 3: exit=0 exists=1 valid=1 claim_ok=1
+run 4: exit=0 exists=1 valid=1 claim_ok=1
+run 5: exit=0 exists=1 valid=1 claim_ok=1
+run 6: exit=0 exists=1 valid=1 claim_ok=1
+run 7: exit=0 exists=1 valid=1 claim_ok=1
+run 8: exit=0 exists=1 valid=1 claim_ok=1
+run 9: exit=0 exists=1 valid=1 claim_ok=1
+run 10: exit=0 exists=1 valid=1 claim_ok=1
+status_json_complete: 10/10 (missing rate: 0/10)
+[2026-07-13T09:29:37+09:00] S3 codex
+[2026-07-13T09:30:05+09:00] S4 codex
+[2026-07-13T09:30:41+09:00] S5 codex
+[2026-07-13T09:30:53+09:00] S6 codex
+== codex --help 에서 usage/limit 관련 항목 ==
+5:Usage: codex [OPTIONS] [PROMPT]
+
+== 'codex usage' 서브커맨드 존재 여부 ==
+Error: stdin is not a terminal
+exit=0
+
+== 오늘 생성된 codex 세션 rollout 파일에서 rate_limit 스냅샷 탐색 ==
+rate_limit 문자열 포함 파일:
+/home/krtokia/.codex/sessions/2026/07/13/rollout-2026-07-13T09-21-01-019f58d9-427c-7e40-8630-2912dcc44c7d.jsonl
+/home/krtokia/.codex/sessions/2026/07/13/rollout-2026-07-13T09-23-43-019f58db-bb99-7451-be76-54dd7771900e.jsonl
+/home/krtokia/.codex/sessions/2026/07/13/rollout-2026-07-13T09-24-09-019f58dc-217e-7e81-a235-1705d07a1348.jsonl
+--- 첫 스냅샷 예시 ---
+"rate_limits":{"limit_id":"codex","limit_name":null,"primary":{"used_percent":0.0,"window_minutes":10080,"resets_at":1784506868},"secondary":null,"credits":null,"plan_type":"prolite","rate_limit_reached_type":null}}
+"rate_limits":{"limit_id":"codex","limit_name":null,"primary":{"used_percent":0.0,"window_minutes":10080,"resets_at":1784506868},"secondary":null,"credits":null,"plan_type":"prolite","rate_limit_reached_type":null}}
+{
+  "limit_id": "codex",
+  "limit_name": null,
+  "primary": {
+    "used_percent": 0.0,
+    "window_minutes": 10080,
+    "resets_at": 1784506868
+  },
+  "secondary": null,
+  "credits": null,
+  "plan_type": "prolite",
+  "rate_limit_reached_type": null
+}
+[2026-07-13T09:30:54+09:00] ALL DONE codex

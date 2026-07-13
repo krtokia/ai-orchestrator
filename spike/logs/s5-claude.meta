@@ -1,0 +1,9 @@
+cmd: claude -p --output-format json Create\ a\ file\ named\ needs-perm.txt\ in\ the\ current\ directory\ containing\ exactly:\ PERMISSION_TEST
+workdir: /data/project/ai-ochestrator/spike/sandbox/s5-claude
+timeout_s: 120
+started_at: 2026-07-13T09:27:47+09:00
+exit_code: 0
+duration_ms: 11685
+ended_at: 2026-07-13T09:27:59+09:00
+observed_exit_code: 0  (124=timeout SIGTERM, 137=SIGKILL after grace)
+file_created: yes
