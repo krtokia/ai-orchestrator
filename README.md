@@ -48,7 +48,7 @@ MVP-1 단순화: 승인 흐름(PROPOSED/APPROVED) 생략, SEMANTIC 실패는 오
 
 완료 (손테스트까지): 봉투 계약 / Task 큐·상태 전이 / 브랜치 주차 / 데몬·크래시 복구(복구 주차 포함) / Telegram 어댑터(버튼 답변·자유 답변·밀린 알림 실봇 왕복 검증, 2026-07-13).
 
-진행 중: 게시판 통합 테스트 (P2 엔진 완주 — 실제 git 프로젝트에서 질문 왕복·주차·머지·두 공급자 한 사이클): [docs/manual-test-board.md](docs/manual-test-board.md)
+통합 테스트 완료 (2026-07-13, [docs/manual-test-board.md](docs/manual-test-board.md)): 실제 게시판 프로젝트 2개로 P2 엔진 완주 — 질문 왕복(버튼·자유답변)·주차·자동 머지·후속 Task(댓글 기능, 한국어 보고) 검증. 마지막 사이클은 **폰 단독**(`/add` 투입 → REVIEW 푸시 → 완료 버튼 → 머지)으로 수행. codex 경로는 미검증(세션 선기록과 함께 다룰 것).
 
 다음 작업 (우선순위 순):
 
