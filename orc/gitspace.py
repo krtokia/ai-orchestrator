@@ -97,6 +97,49 @@ def git_process_in(ws: Path) -> bool:
     return False
 
 
+def init_workspace(ws: Path) -> str:
+    """새 워크스페이스 부트스트랩: mkdir + git init(-b main) + 최초 빈 커밋."""
+    ws.mkdir(parents=True, exist_ok=True)
+    if is_git_repo(ws):
+        return current_branch(ws)
+    p = subprocess.run(["git", "init", "-b", "main", str(ws)],
+                       capture_output=True, text=True)
+    if p.returncode != 0:
+        raise GitError(f"git init 실패: {p.stderr.strip()}")
+    _git(ws, "commit", "--allow-empty", "-m", "init (orc workspace)")
+    return "main"
+
+
+def merge_task_branch(ws: Path, task_id: int, base_branch: str) -> dict:
+    """complete 승인 시 task 브랜치를 base로 클린 머지.
+
+    충돌이면 abort로 원상복구 후 GitError — merge를 잇는 건 판단의 영역이라
+    사람 몫이다 (P-001). 이미 머지됐거나 브랜치가 없으면 아무것도 하지 않는다.
+    """
+    branch = branch_name(task_id)
+    if not _git_ok(ws, "rev-parse", "--verify", f"refs/heads/{branch}"):
+        return {"merged": False, "reason": "NO_BRANCH"}
+    if not _git_ok(ws, "rev-parse", "--verify", f"refs/heads/{base_branch}"):
+        raise GitError(f"base 브랜치 '{base_branch}' 없음")
+    if _git_ok(ws, "merge-base", "--is-ancestor", branch, base_branch):
+        return {"merged": False, "reason": "ALREADY_MERGED", "base": base_branch}
+    marker = unfinished_state(ws)
+    if marker:
+        raise GitError(f"미완 병합 상태({marker}) — 수습 후 다시 complete")
+    dirty = _git(ws, "status", "--porcelain")
+    if dirty:
+        raise GitError(f"작업 트리가 깨끗하지 않다 — 수습 후 다시 complete:\n{dirty}")
+    _git(ws, "checkout", base_branch)
+    try:
+        _git(ws, "merge", "--no-ff", "-m",
+             f"[orc-merge] task-{task_id:03d} -> {base_branch}", branch)
+    except GitError as e:
+        _git_ok(ws, "merge", "--abort")
+        raise GitError(f"머지 충돌 — 수동으로 머지한 뒤 다시 complete하라. {e}")
+    return {"merged": True, "sha": _git(ws, "rev-parse", "--short", "HEAD"),
+            "base": base_branch, "branch": branch}
+
+
 def park(ws: Path, task_id: int, run_id: int, reason: str) -> dict:
     """주차 커밋: add -A → (변경 있으면) commit → porcelain 빈 값 검증."""
     _git(ws, "add", "-A")

@@ -8,6 +8,9 @@
     "claude": {"bin": "claude", "model": null},
     "codex": {"bin": "codex", "model": null}
   },
+  "user_language": "Korean",
+  "workspaces": {},
+  "workspace_root": "~/orc-workspaces",
   "telegram": {
     "token": null,
     "token_env": "ORC_TELEGRAM_TOKEN",

@@ -168,7 +168,7 @@ def _task_command(args, cfg, db) -> int:
         _print(tasks.answer(db, args.task_id, args.question_id, args.text))
         return 0
     if tc == "complete":
-        _print(tasks.complete(db, args.task_id))
+        _print(tasks.complete(db, args.task_id, cfg))
         return 0
     if tc == "unblock":
         _print(tasks.unblock(db, args.task_id))

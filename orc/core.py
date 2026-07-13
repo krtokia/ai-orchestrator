@@ -27,6 +27,11 @@ It must be valid JSON in this form:
 Writing the status file must be the last thing you do.
 """
 
+LANGUAGE_NOTE = (
+    "All user-facing text you produce (NEEDS_INPUT question text and options,"
+    " and the status file summary) MUST be written in {language}."
+)
+
 REPORT_RETRY_PROMPT = (
     "You did not submit the required status file. Do not redo the task. "
     "Based on what you already did in this session, write the status file now, "
@@ -55,9 +60,12 @@ def execute_run(cfg: Config, db: Db, provider: str, task_prompt: str,
     db.set_run_dir(run_id, str(run_dir))
     status_path = run_dir / "status.json"
 
+    protocol = STATUS_PROTOCOL.format(status_path=status_path)
+    if cfg.user_language:
+        protocol += LANGUAGE_NOTE.format(language=cfg.user_language) + "\n"
     ctx = TaskContext(
         run_id=run_id,
-        prompt=task_prompt + "\n" + STATUS_PROTOCOL.format(status_path=status_path),
+        prompt=task_prompt + "\n" + protocol,
         workspace=workspace, run_dir=run_dir, status_path=status_path,
         permission_mode=cfg.permission_mode,
         timeout_s=timeout_s or cfg.timeout_s,

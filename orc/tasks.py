@@ -210,10 +210,27 @@ def answer(db: Db, task_id: int, question_id: str, answer_text: str) -> dict:
     return db.get_task(task_id)
 
 
-def complete(db: Db, task_id: int) -> dict:
-    _require_state(db, task_id, "REVIEW")
+def complete(db: Db, task_id: int, cfg: Config | None = None) -> dict:
+    """REVIEW → DONE. git workspace면 사용자 승인 = 머지 승인으로 보고
+    base로 클린 머지한다 (충돌·더티 트리는 TaskError, Task는 REVIEW 유지)."""
+    task = _require_state(db, task_id, "REVIEW")
+    workspace = Path(task["workspace"])
+    merge = None
+    if cfg is not None and gitspace.is_git_repo(workspace):
+        # 같은 워크스페이스에서 RUNNING 중이면 checkout이 그 Run을 깨뜨린다
+        for t in db.list_tasks("RUNNING"):
+            if t["workspace"] == task["workspace"]:
+                raise TaskError(f"같은 워크스페이스에서 Task {t['id']} 실행 중 — "
+                                f"끝난 뒤 다시 complete")
+        base = task.get("base_branch") or cfg.base_branch
+        try:
+            merge = gitspace.merge_task_branch(workspace, task_id, base)
+        except gitspace.GitError as e:
+            raise TaskError(f"머지 실패 (Task는 REVIEW 유지): {e}")
     db.update_task(task_id, state="DONE")
-    return db.get_task(task_id)
+    result = db.get_task(task_id)
+    result["merge"] = merge
+    return result
 
 
 def unblock(db: Db, task_id: int) -> dict:

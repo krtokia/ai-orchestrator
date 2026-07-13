@@ -9,6 +9,9 @@ DEFAULTS = {
     "permission_mode": "bypass",
     "timeout_s": 600,
     "base_branch": "main",
+    "user_language": "Korean",           # 에이전트의 사용자 대면 텍스트 언어 (null=지시 없음)
+    "workspaces": {},                     # 별명 → 경로 (텔레그램 /add용)
+    "workspace_root": "~/orc-workspaces", # 텔레그램 /newws가 새 워크스페이스를 만들 위치
     "providers": {
         "claude": {"bin": "claude", "model": None},
         "codex": {"bin": "codex", "model": None},
@@ -30,8 +33,12 @@ class Config:
     permission_mode: str
     timeout_s: int
     base_branch: str
+    user_language: str | None = None
     providers: dict = field(default_factory=dict)
     telegram: dict = field(default_factory=dict)
+    workspaces: dict = field(default_factory=dict)
+    workspace_root: str = "~/orc-workspaces"
+    source: Path | None = None            # 설정 파일 경로 (별명 등록 영속화용)
 
 
 def load_config(path: str | None) -> Config:
@@ -58,6 +65,10 @@ def load_config(path: str | None) -> Config:
         permission_mode=data["permission_mode"],
         timeout_s=int(data["timeout_s"]),
         base_branch=data["base_branch"],
+        user_language=data["user_language"],
         providers=data["providers"],
         telegram=data["telegram"],
+        workspaces=data["workspaces"],
+        workspace_root=data["workspace_root"],
+        source=cfg_file if cfg_file.exists() else None,
     )

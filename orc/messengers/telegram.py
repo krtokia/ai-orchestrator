@@ -18,8 +18,9 @@ import time
 import urllib.error
 import urllib.request
 from datetime import datetime
+from pathlib import Path
 
-from .. import tasks
+from .. import gitspace, tasks
 from ..config import Config
 from ..db import Db
 
@@ -27,10 +28,13 @@ MAX_TEXT = 4000          # Telegram 한도 4096의 여유분
 PREVIEW = 60
 
 HELP = """orc 원격 명령:
+/add <워크스페이스> [claude|codex] <프롬프트> — Task 투입
+/ws — 등록된 워크스페이스 목록
+/newws <이름> — 새 워크스페이스 생성(git init) + 등록
 /list [STATE] — Task 목록 (예: /list BLOCKED)
 /show <id> — Task 상세 + 열린 질문
 /answer <id> <질문id> <내용> — 질문에 자유 답변
-/complete <id> — REVIEW → DONE
+/complete <id> — REVIEW → DONE (+base 브랜치로 클린 머지)
 /unblock <id> — BLOCKED → READY 재시도
 /release <id> — RUNNING 잔류 복구
 /cancel <id> — Task 취소
@@ -61,9 +65,19 @@ def _preview(text: str, n: int = PREVIEW) -> str:
     return text if len(text) <= n else text[:n] + "…"
 
 
+def _merge_note(merge: dict | None) -> str:
+    if not merge:
+        return "(non-git — 머지 없음)"
+    if merge.get("merged"):
+        return f"({merge['base']}에 머지됨 {merge['sha']})"
+    if merge.get("reason") == "ALREADY_MERGED":
+        return "(이미 머지되어 있음)"
+    return "(머지할 브랜치 없음)"
+
+
 class TelegramMessenger:
-    ACTIONS = {"/complete": tasks.complete, "/unblock": tasks.unblock,
-               "/release": tasks.release, "/cancel": tasks.cancel}
+    ACTIONS = {"/unblock": tasks.unblock, "/release": tasks.release,
+               "/cancel": tasks.cancel}
 
     def __init__(self, cfg: Config, db: Db, poll_override: int | None = None):
         tg = cfg.telegram
@@ -77,6 +91,8 @@ class TelegramMessenger:
         self.poll_timeout = int(poll_override or tg.get("poll_timeout_s") or 5)
         self.cfg = cfg
         self.db = db
+        self.workspaces = {name: str(Path(p).expanduser())
+                           for name, p in (cfg.workspaces or {}).items()}
         self.offset = 0
         self.stop_requested = False
         self._lock_file = None
@@ -182,6 +198,12 @@ class TelegramMessenger:
         try:
             if cmd in ("/start", "/help"):
                 return HELP
+            if cmd == "/ws":
+                return self._cmd_ws()
+            if cmd == "/newws" and len(args) == 1:
+                return self._cmd_newws(args[0])
+            if cmd == "/add" and len(args) >= 2:
+                return self._cmd_add(args)
             if cmd == "/list":
                 return self._cmd_list(args[0].upper() if args else None)
             if cmd == "/show" and len(args) == 1:
@@ -192,12 +214,64 @@ class TelegramMessenger:
                 return (f"답변 저장 — Task {task['id']} {task['state']}"
                         + (" (남은 질문 있음)" if task["state"] == "BLOCKED"
                            else ", 데몬이 재개한다"))
+            if cmd == "/complete" and len(args) == 1:
+                task = tasks.complete(self.db, int(args[0]), self.cfg)
+                return f"Task {task['id']} → DONE {_merge_note(task['merge'])}"
             if cmd in self.ACTIONS and len(args) == 1:
                 task = self.ACTIONS[cmd](self.db, int(args[0]))
                 return f"Task {task['id']} → {task['state']}"
         except ValueError:
             return "인자 형식 오류. /help 참고"
         return "알 수 없는 명령 또는 인자 부족. /help 참고"
+
+    def _cmd_ws(self) -> str:
+        if not self.workspaces:
+            return ("등록된 워크스페이스 없음. /newws <이름> 으로 만들거나"
+                    " orc.json의 workspaces에 별명: 경로를 등록하라")
+        return "\n".join(f"{name} → {path}"
+                         for name, path in sorted(self.workspaces.items()))
+
+    def _cmd_newws(self, name: str) -> str:
+        if name in self.workspaces:
+            return f"이미 있는 이름: {name} → {self.workspaces[name]}"
+        path = Path(self.cfg.workspace_root).expanduser() / name
+        try:
+            gitspace.init_workspace(path)
+        except gitspace.GitError as e:
+            return f"워크스페이스 생성 실패: {e}"
+        self.workspaces[name] = str(path)
+        persisted = self._persist_workspace(name, str(path))
+        note = "" if persisted else " (orc.json 기록 실패 — 재시작 시 사라짐)"
+        return f"워크스페이스 생성: {name} → {path}{note}\n/add {name} <프롬프트> 로 시작"
+
+    def _cmd_add(self, args: list[str]) -> str:
+        name, rest = args[0], args[1:]
+        if name not in self.workspaces:
+            return f"모르는 워크스페이스 '{name}'. 목록은 /ws"
+        provider = self.cfg.default_provider
+        if rest and rest[0].lower() in self.cfg.providers:
+            provider, rest = rest[0].lower(), rest[1:]
+        if not rest:
+            return "프롬프트가 비어 있다. /add <워크스페이스> [claude|codex] <프롬프트>"
+        workspace = Path(self.workspaces[name])
+        if not workspace.is_dir():
+            return f"워크스페이스 경로가 없다: {workspace}"
+        task_id = tasks.add(self.db, " ".join(rest), workspace, provider)
+        return f"Task {task_id} READY [{provider}] → {name}\n데몬이 곧 집어간다"
+
+    def _persist_workspace(self, name: str, path: str) -> bool:
+        """새 별명을 orc.json에 기록해 재시작 후에도 유지한다."""
+        if not self.cfg.source:
+            return False
+        try:
+            data = json.loads(self.cfg.source.read_text())
+            data.setdefault("workspaces", {})[name] = path
+            self.cfg.source.write_text(
+                json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+            return True
+        except (OSError, json.JSONDecodeError) as e:
+            self._log(f"orc.json 기록 실패: {e}")
+            return False
 
     def _cmd_list(self, state: str | None) -> str:
         rows = self.db.list_tasks(state)
@@ -266,9 +340,10 @@ class TelegramMessenger:
             return ("답변 저장 — 남은 질문에 마저 답하면 재개"
                     if task["state"] == "BLOCKED" else "답변 저장 — 데몬이 재개한다")
         if parts[0] == "cmp" and len(parts) == 2:
-            tasks.complete(self.db, int(parts[1]))
-            self._edit_append(msg, "➡️ DONE 처리됨")
-            return "완료 처리됨"
+            task = tasks.complete(self.db, int(parts[1]), self.cfg)
+            note = _merge_note(task["merge"])
+            self._edit_append(msg, f"➡️ DONE 처리됨 {note}")
+            return f"완료 {note}"
         return "알 수 없는 버튼"
 
     def _edit_append(self, msg: dict, suffix: str) -> None:

@@ -38,7 +38,11 @@ git workspace면 **브랜치 주차 규칙**이 자동 적용된다: spawn 전 `
 
 MVP-1 단순화: 승인 흐름(PROPOSED/APPROVED) 생략, SEMANTIC 실패는 오퍼레이터 AI 대신 BLOCKED로 사용자 대기.
 
-**Telegram 어댑터**: REVIEW/BLOCKED 전이가 DB 아웃박스(`notifications`)에 남고, 어댑터가 드레인해 푸시한다(어댑터가 꺼져 있어도 유실 없음). NEEDS_INPUT 질문은 선택지 버튼으로 — 탭하면 `task answer`와 동일 경로로 READY 복귀, 데몬이 같은 세션 resume. `/list` `/show` `/answer` `/complete` `/unblock` `/cancel` 원격 명령 지원. 보안은 chat ID 화이트리스트(`orc.json` `telegram.chat_ids`, 밖은 무응답+로그). 의존성 0(stdlib urllib로 Bot API 직접 호출). 손테스트: [docs/manual-test-telegram.md](docs/manual-test-telegram.md)
+**Telegram 어댑터**: REVIEW/BLOCKED 전이가 DB 아웃박스(`notifications`)에 남고, 어댑터가 드레인해 푸시한다(어댑터가 꺼져 있어도 유실 없음, REVIEW·SEMANTIC 실패 푸시에 에이전트 보고 summary 포함). NEEDS_INPUT 질문은 선택지 버튼으로 — 탭하면 `task answer`와 동일 경로로 READY 복귀, 데몬이 같은 세션 resume. 원격 명령: `/add <워크스페이스별명> [provider] <프롬프트>`(Task 투입), `/newws`(워크스페이스 생성+등록, 위치는 `workspace_root`), `/ws` `/list` `/show` `/answer` `/complete` `/unblock` `/cancel`. 보안은 chat ID 화이트리스트(`orc.json` `telegram.chat_ids`, 밖은 무응답+로그). 의존성 0(stdlib urllib로 Bot API 직접 호출). 손테스트: [docs/manual-test-telegram.md](docs/manual-test-telegram.md)
+
+**완료 = 머지**: `task complete`(텔레그램 완료 버튼 포함)는 REVIEW 승인 시 task 브랜치를 base로 **클린 머지**한다(`[orc-merge]` 커밋). 충돌·더티 트리·같은 워크스페이스 RUNNING이면 머지하지 않고 REVIEW 유지 + 오류 반환 — 수동 수습 후 다시 complete하면 이미 머지된 브랜치는 건너뛴다 (판단은 사람, 결정적 git만 데몬 — P-001).
+
+**사용자 대면 언어**: `orc.json`의 `user_language`(기본 Korean)가 프로토콜에 주입되어 에이전트의 질문·보고 텍스트 언어를 강제한다.
 
 ## 진행 현황과 다음 작업
 
