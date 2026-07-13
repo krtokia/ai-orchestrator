@@ -62,10 +62,22 @@ CREATE TABLE IF NOT EXISTS interactions (
 CREATE TABLE IF NOT EXISTS notifications (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     task_id INTEGER NOT NULL,
-    kind TEXT NOT NULL,           -- REVIEW | BLOCKED (사용자 주의가 필요한 전이만)
-    payload TEXT,                 -- JSON: {state, block_reason}
+    kind TEXT NOT NULL,           -- REVIEW | BLOCKED | REVIEW_VERDICT
+    payload TEXT,                 -- JSON (kind별 형식)
     created_at TEXT NOT NULL,
     sent_at TEXT                  -- NULL = 미전송 아웃박스 (메신저 어댑터가 드레인)
+);
+
+CREATE TABLE IF NOT EXISTS reviews (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    task_id INTEGER NOT NULL,
+    run_id INTEGER,               -- 리뷰 대상 구현 Run
+    provider TEXT NOT NULL,
+    verdict TEXT NOT NULL,        -- APPROVE | REJECT | UNKNOWN
+    summary TEXT,
+    issues TEXT,                  -- JSON 배열
+    review_dir TEXT,
+    created_at TEXT NOT NULL
 );
 """
 
@@ -220,11 +232,19 @@ class Db:
         # 메신저 어댑터가 미전송분을 드레인하므로 어댑터가 꺼져 있어도 유실 없음)
         state = fields.get("state")
         if state in ("REVIEW", "BLOCKED"):
-            payload = {"state": state, "block_reason": fields.get("block_reason")}
-            self.conn.execute(
-                "INSERT INTO notifications (task_id, kind, payload, created_at)"
-                " VALUES (?, ?, ?, ?)",
-                (task_id, state, json.dumps(payload, ensure_ascii=False), _now()))
+            self._insert_notification(
+                task_id, state,
+                {"state": state, "block_reason": fields.get("block_reason")})
+        self.conn.commit()
+
+    def _insert_notification(self, task_id: int, kind: str, payload: dict) -> None:
+        self.conn.execute(
+            "INSERT INTO notifications (task_id, kind, payload, created_at)"
+            " VALUES (?, ?, ?, ?)",
+            (task_id, kind, json.dumps(payload, ensure_ascii=False), _now()))
+
+    def add_notification(self, task_id: int, kind: str, payload: dict) -> None:
+        self._insert_notification(task_id, kind, payload)
         self.conn.commit()
 
     # --- interactions ---
@@ -269,6 +289,24 @@ class Db:
         row = self.conn.execute("SELECT * FROM interactions WHERE id = ?",
                                 (interaction_id,)).fetchone()
         return dict(row) if row else {}
+
+    # --- reviews (리뷰어 에이전트) ---
+
+    def add_review(self, task_id: int, run_id: int | None, provider: str,
+                   verdict: str, summary: str, issues: list,
+                   review_dir: str) -> int:
+        cur = self.conn.execute(
+            "INSERT INTO reviews (task_id, run_id, provider, verdict, summary,"
+            " issues, review_dir, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (task_id, run_id, provider, verdict, summary,
+             json.dumps(issues, ensure_ascii=False), review_dir, _now()))
+        self.conn.commit()
+        return cur.lastrowid
+
+    def count_reviews(self, task_id: int) -> int:
+        row = self.conn.execute(
+            "SELECT COUNT(*) c FROM reviews WHERE task_id = ?", (task_id,)).fetchone()
+        return row["c"]
 
     # --- notifications (메신저 아웃박스) ---
 

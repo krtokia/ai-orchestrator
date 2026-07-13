@@ -189,6 +189,25 @@ class Daemon:
                   f" → {t['state']}"
                   f"{'(' + t['block_reason'] + ')' if t['block_reason'] else ''}"
                   f"{park_note}")
+        self._maybe_review(t, result["run_id"])
+
+    def _maybe_review(self, task: dict, run_id: int) -> None:
+        """REVIEW 도달 시 읽기 전용 리뷰어 실행. 실패해도 흐름을 막지 않는다
+        (REVIEW 상태와 완료 버튼은 이미 푸시됨 — 권고는 부가 정보)."""
+        if task["state"] != "REVIEW" or not self.cfg.reviewer.get("enabled"):
+            return
+        if not gitspace.is_git_repo(Path(task["workspace"])):
+            return  # diff 기반 리뷰는 git workspace 한정
+        task_id = task["id"]
+        provider = self.cfg.reviewer.get("provider") or self.cfg.default_provider
+        self._log(f"task {task_id}: 리뷰어 실행 ({provider})")
+        try:
+            from .review import run_review
+            r = run_review(self.cfg, self.db, task, run_id)
+            self._log(f"task {task_id}: 리뷰 {r['verdict']}"
+                      f" — {(r['summary'] or '')[:80]}")
+        except Exception as e:
+            self._log(f"task {task_id}: 리뷰 실패(권고 생략) — {e!r}")
 
     def _log_state(self) -> None:
         """상태 변화 시에만 IDLE/WAITING 로그 (스팸 방지)."""

@@ -10,6 +10,11 @@ DEFAULTS = {
     "timeout_s": 600,
     "base_branch": "main",
     "user_language": "Korean",           # 에이전트의 사용자 대면 텍스트 언어 (null=지시 없음)
+    "reviewer": {                         # REVIEW 도달 시 읽기 전용 리뷰어 (git workspace 한정)
+        "enabled": True,
+        "provider": "claude",             # null이면 default_provider
+        "timeout_s": 300,
+    },
     "workspaces": {},                     # 별명 → 경로 (텔레그램 /add용)
     "workspace_root": "~/orc-workspaces", # 텔레그램 /newws가 새 워크스페이스를 만들 위치
     "providers": {
@@ -34,6 +39,7 @@ class Config:
     timeout_s: int
     base_branch: str
     user_language: str | None = None
+    reviewer: dict = field(default_factory=dict)
     providers: dict = field(default_factory=dict)
     telegram: dict = field(default_factory=dict)
     workspaces: dict = field(default_factory=dict)
@@ -58,6 +64,9 @@ def load_config(path: str | None) -> Config:
         telegram = dict(DEFAULTS["telegram"])
         telegram.update(loaded.get("telegram", {}))
         data["telegram"] = telegram
+        reviewer = dict(DEFAULTS["reviewer"])
+        reviewer.update(loaded.get("reviewer", {}))
+        data["reviewer"] = reviewer
     return Config(
         db_path=(base / data["db_path"]).resolve(),
         runs_dir=(base / data["runs_dir"]).resolve(),
@@ -66,6 +75,7 @@ def load_config(path: str | None) -> Config:
         timeout_s=int(data["timeout_s"]),
         base_branch=data["base_branch"],
         user_language=data["user_language"],
+        reviewer=data["reviewer"],
         providers=data["providers"],
         telegram=data["telegram"],
         workspaces=data["workspaces"],

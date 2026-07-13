@@ -97,6 +97,23 @@ def git_process_in(ws: Path) -> bool:
     return False
 
 
+def restore_clean(ws: Path, branch: str) -> list[str]:
+    """읽기 전용 계약 위반 복구: 지정 브랜치의 클린 상태로 되돌린다.
+
+    리뷰어 직전 상태는 주차 불변식으로 '해당 브랜치 + 클린 트리'가 보장되므로,
+    이 복구는 판단이 아니라 결정적 원복이다 (리뷰어가 쓴 것은 정의상 폐기물).
+    """
+    events = []
+    if current_branch(ws) != branch:
+        _git(ws, "checkout", "-f", branch)
+        events.append(f"HEAD 복귀: {branch}")
+    if _git(ws, "status", "--porcelain"):
+        _git(ws, "checkout", "--", ".")
+        _git(ws, "clean", "-fd")
+        events.append("변경/신규 파일 원복 (checkout+clean)")
+    return events
+
+
 def init_workspace(ws: Path) -> str:
     """새 워크스페이스 부트스트랩: mkdir + git init(-b main) + 최초 빈 커밋."""
     ws.mkdir(parents=True, exist_ok=True)

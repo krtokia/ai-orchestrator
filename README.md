@@ -44,6 +44,8 @@ MVP-1 단순화: 승인 흐름(PROPOSED/APPROVED) 생략, SEMANTIC 실패는 오
 
 **사용자 대면 언어**: `orc.json`의 `user_language`(기본 Korean)가 프로토콜에 주입되어 에이전트의 질문·보고 텍스트 언어를 강제한다.
 
+**리뷰어 에이전트** (오퍼레이터 AI 첫 조각, `orc/review.py`): git workspace Task가 REVIEW에 도달하면 데몬이 읽기 전용 리뷰어를 스폰 — diff·요구사항 검토 후 `review.json`에 APPROVE/REJECT + 소견 + 문제 목록을 보고하면 텔레그램으로 권고 푸시(승인 권고엔 완료 버튼). **최종 승인은 여전히 사람**. 판정 파일 원칙은 봉투와 동일(파일만 파싱, 불량이면 UNKNOWN), 읽기 전용 계약 위반(트리 오염·브랜치 이탈)은 주차 불변식 기준으로 결정적 원복 후 issues에 기록. 리뷰 실패는 흐름을 막지 않는다. 설정: `reviewer.enabled/provider/timeout_s`.
+
 ## 진행 현황과 다음 작업
 
 완료 (손테스트까지): 봉투 계약 / Task 큐·상태 전이 / 브랜치 주차 / 데몬·크래시 복구(복구 주차 포함) / Telegram 어댑터(버튼 답변·자유 답변·밀린 알림 실봇 왕복 검증, 2026-07-13).
@@ -52,11 +54,13 @@ MVP-1 단순화: 승인 흐름(PROPOSED/APPROVED) 생략, SEMANTIC 실패는 오
 
 **Codex 세션 선기록** (2026-07-13): 실행 중 stdout 스트림에서 `thread.started`를 발견하는 즉시 DB에 기록 — 크래시 복구 시 codex도 세션 resume 가능(가짜 바이너리로 크래시 시나리오 검증). 실제 codex로 NEEDS_INPUT 왕복 + 같은 세션 resume + 한국어 질문/보고 e2e 통과.
 
+**리뷰어 에이전트** (2026-07-13): 구현 e2e 통과 — 실제 claude 구현 → 실제 claude 리뷰(APPROVE + 한국어 소견), 판정·알림·트리 클린·HEAD 유지 검증. REJECT/UNKNOWN 렌더링과 읽기 전용 위반 원복은 오프라인 검증.
+
 다음 작업 (우선순위 순):
 
-1. 리뷰어 에이전트 — 오퍼레이터 AI 첫 조각: REVIEW 도달 시 읽기 전용 에이전트가 diff 검토 → 머지 권고/반려+근거를 텔레그램 푸시 (최종 승인은 사람)
-2. 메인 오퍼레이터 AI (SEMANTIC 실패 시 재계획 제안 — 현재 BLOCKED 대체 동작)
-3. Task 완료 조건(필수 산출물) 검증 (설계 §11 미결 0번)
+1. 메인 오퍼레이터 AI (SEMANTIC 실패 시 재계획 제안 — 현재 BLOCKED 대체 동작. 리뷰어 신뢰가 쌓이면 "APPROVE 시 자동 complete" 정책도 이 단계에서)
+2. Task 완료 조건(필수 산출물) 검증 (설계 §11 미결 0번)
+3. REVIEW 반려 → 같은 Task 피드백 루프 (현재는 반려 시 후속 Task로 보완 — 설계 §11 미결 7번)
 
 테스트 데이터(`var/`)는 지워도 됨 — 다음 실행 시 스키마 자동 재생성.
 

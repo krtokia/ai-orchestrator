@@ -372,6 +372,9 @@ class TelegramMessenger:
         payload = json.loads(note["payload"] or "{}")
         reason = payload.get("block_reason")
         head = f"Task {task_id} — {_preview(task['prompt'])}"
+        if note["kind"] == "REVIEW_VERDICT":
+            self._push_verdict(task_id, head, payload)
+            return
         if note["kind"] == "REVIEW":
             summary = self._last_summary(task_id)
             report = f"\n보고: {summary}" if summary else ""
@@ -394,6 +397,33 @@ class TelegramMessenger:
         report = f"\n보고: {summary}" if summary else ""
         self.send(f"⛔ {head}\nBLOCKED({reason}){report}\n{hint}")
         self._log(f"푸시: task {task_id} BLOCKED({reason})")
+
+    def _push_verdict(self, task_id: int, head: str, payload: dict) -> None:
+        verdict = payload.get("verdict")
+        summary = payload.get("summary") or ""
+        issues = payload.get("issues") or []
+        provider = payload.get("provider", "?")
+        lines = []
+        buttons = None
+        if verdict == "APPROVE":
+            lines.append(f"🔍✅ {head}\n리뷰({provider}): 승인 권고")
+            buttons = [[{"text": "완료 처리 (DONE)",
+                         "callback_data": f"cmp:{task_id}"}]]
+        elif verdict == "REJECT":
+            lines.append(f"🔍❌ {head}\n리뷰({provider}): 반려 권고")
+        else:
+            lines.append(f"🔍⚠️ {head}\n리뷰({provider}): 판정 불능 — 직접 확인 필요")
+        if summary:
+            lines.append(f"소견: {_preview(summary, 300)}")
+        for i, issue in enumerate(issues[:5], 1):
+            lines.append(f"  {i}. {_preview(str(issue), 150)}")
+        if len(issues) > 5:
+            lines.append(f"  … 외 {len(issues) - 5}건")
+        if verdict == "REJECT":
+            lines.append(f"보완 지시: /add <워크스페이스> <프롬프트>"
+                         f" / 무시하고 진행: /complete {task_id}")
+        self.send("\n".join(lines), buttons=buttons)
+        self._log(f"푸시: task {task_id} 리뷰 {verdict}")
 
     def _last_summary(self, task_id: int) -> str | None:
         """마지막 Run의 에이전트 보고 한 줄 (TASK_DONE/TASK_FAILED의 summary)."""
