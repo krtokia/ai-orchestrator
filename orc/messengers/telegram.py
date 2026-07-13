@@ -298,7 +298,10 @@ class TelegramMessenger:
         reason = payload.get("block_reason")
         head = f"Task {task_id} — {_preview(task['prompt'])}"
         if note["kind"] == "REVIEW":
-            self.send(f"✅ {head}\n구현 완료 → REVIEW. 결과 확인 후 완료 처리하세요.",
+            summary = self._last_summary(task_id)
+            report = f"\n보고: {summary}" if summary else ""
+            self.send(f"✅ {head}\n구현 완료 → REVIEW.{report}"
+                      f"\n결과 확인 후 완료 처리하세요.",
                       buttons=[[{"text": "완료 처리 (DONE)",
                                  "callback_data": f"cmp:{task_id}"}]])
             self._log(f"푸시: task {task_id} REVIEW")
@@ -311,8 +314,19 @@ class TelegramMessenger:
             self._log(f"푸시: task {task_id} 질문 {len(open_qs)}개")
             return
         hint = BLOCK_HINTS.get(reason, "/show {id} 로 확인").format(id=task_id)
-        self.send(f"⛔ {head}\nBLOCKED({reason}) — {hint}")
+        # SEMANTIC 실패는 에이전트의 실패 보고(summary)가 원인 파악의 핵심
+        summary = self._last_summary(task_id) if reason == "SEMANTIC_FAILURE" else None
+        report = f"\n보고: {summary}" if summary else ""
+        self.send(f"⛔ {head}\nBLOCKED({reason}){report}\n{hint}")
         self._log(f"푸시: task {task_id} BLOCKED({reason})")
+
+    def _last_summary(self, task_id: int) -> str | None:
+        """마지막 Run의 에이전트 보고 한 줄 (TASK_DONE/TASK_FAILED의 summary)."""
+        run = self.db.get_run(self.db.last_run_id(task_id) or 0)
+        if not run:
+            return None
+        payload = json.loads(run.get("claim_payload") or "{}")
+        return _preview(payload.get("summary") or "", 200) or None
 
     def _push_question(self, q: dict) -> None:
         qid = q["question_id"] or str(q["id"])
