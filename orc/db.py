@@ -117,6 +117,12 @@ class Db:
                           (pid, run_id))
         self.conn.commit()
 
+    def set_run_session(self, run_id: int, session_id: str) -> None:
+        """실행 중 세션 ID 선기록 (Codex thread.started 스트림 회수)."""
+        self.conn.execute("UPDATE task_runs SET session_id = ? WHERE id = ?",
+                          (session_id, run_id))
+        self.conn.commit()
+
     def running_runs(self) -> list[dict]:
         rows = self.conn.execute(
             "SELECT * FROM task_runs WHERE run_state = 'RUNNING' ORDER BY id")

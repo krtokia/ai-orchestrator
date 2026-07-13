@@ -48,11 +48,13 @@ MVP-1 단순화: 승인 흐름(PROPOSED/APPROVED) 생략, SEMANTIC 실패는 오
 
 완료 (손테스트까지): 봉투 계약 / Task 큐·상태 전이 / 브랜치 주차 / 데몬·크래시 복구(복구 주차 포함) / Telegram 어댑터(버튼 답변·자유 답변·밀린 알림 실봇 왕복 검증, 2026-07-13).
 
-통합 테스트 완료 (2026-07-13, [docs/manual-test-board.md](docs/manual-test-board.md)): 실제 게시판 프로젝트 2개로 P2 엔진 완주 — 질문 왕복(버튼·자유답변)·주차·자동 머지·후속 Task(댓글 기능, 한국어 보고) 검증. 마지막 사이클은 **폰 단독**(`/add` 투입 → REVIEW 푸시 → 완료 버튼 → 머지)으로 수행. codex 경로는 미검증(세션 선기록과 함께 다룰 것).
+통합 테스트 완료 (2026-07-13, [docs/manual-test-board.md](docs/manual-test-board.md)): 실제 게시판 프로젝트 2개로 P2 엔진 완주 — 질문 왕복(버튼·자유답변)·주차·자동 머지·후속 Task(댓글 기능, 한국어 보고) 검증. 마지막 사이클은 **폰 단독**(`/add` 투입 → REVIEW 푸시 → 완료 버튼 → 머지)으로 수행.
+
+**Codex 세션 선기록** (2026-07-13): 실행 중 stdout 스트림에서 `thread.started`를 발견하는 즉시 DB에 기록 — 크래시 복구 시 codex도 세션 resume 가능(가짜 바이너리로 크래시 시나리오 검증). 실제 codex로 NEEDS_INPUT 왕복 + 같은 세션 resume + 한국어 질문/보고 e2e 통과.
 
 다음 작업 (우선순위 순):
 
-1. Codex 세션 ID 실행 중 선기록 (현재 종료 후 회수 — `orc/adapters/codex_cli.py`의 TODO)
+1. 리뷰어 에이전트 — 오퍼레이터 AI 첫 조각: REVIEW 도달 시 읽기 전용 에이전트가 diff 검토 → 머지 권고/반려+근거를 텔레그램 푸시 (최종 승인은 사람)
 2. 메인 오퍼레이터 AI (SEMANTIC 실패 시 재계획 제안 — 현재 BLOCKED 대체 동작)
 3. Task 완료 조건(필수 산출물) 검증 (설계 §11 미결 0번)
 

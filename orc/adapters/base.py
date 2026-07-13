@@ -33,6 +33,7 @@ class TaskContext:
     timeout_s: int
     session_id: str | None = None  # Claude: 데몬 발급 UUID 선기록. Codex: None(스트림 회수)
     on_spawn: Callable[[int], None] | None = None  # spawn 직후 pid 선기록 (크래시 복구용)
+    on_session: Callable[[str], None] | None = None  # 실행 중 세션 ID 발견 시 선기록 (Codex)
 
 
 class AgentAdapter(ABC):
@@ -54,9 +55,13 @@ class AgentAdapter(ABC):
 
     # --- 공통 spawn/수집 ---
 
-    def _spawn_collect(self, cmd: list[str], ctx: TaskContext,
-                       suffix: str = "") -> tuple[str, int | None]:
-        """블로킹 실행. (process_status, exit_code) 반환. 원시 로그는 run_dir에 보존."""
+    def _spawn_collect(self, cmd: list[str], ctx: TaskContext, suffix: str = "",
+                       watcher: Callable[[], None] | None = None,
+                       ) -> tuple[str, int | None]:
+        """블로킹 실행. (process_status, exit_code) 반환. 원시 로그는 run_dir에 보존.
+
+        watcher가 있으면 실행 중 주기적으로 호출한다 (세션 ID 스트림 선기록 등).
+        """
         out = ctx.run_dir / f"stdout{suffix}.log"
         err = ctx.run_dir / f"stderr{suffix}.log"
         with open(out, "wb") as fo, open(err, "wb") as fe, \
@@ -67,13 +72,25 @@ class AgentAdapter(ABC):
             )
             if ctx.on_spawn:
                 ctx.on_spawn(proc.pid)
-            try:
-                exit_code = proc.wait(timeout=ctx.timeout_s)
-                return COMPLETED, exit_code
-            except subprocess.TimeoutExpired:
-                kill_tree(proc.pid)
-                proc.wait()
-                return TIMED_OUT, None
+            if watcher is None:
+                try:
+                    return COMPLETED, proc.wait(timeout=ctx.timeout_s)
+                except subprocess.TimeoutExpired:
+                    kill_tree(proc.pid)
+                    proc.wait()
+                    return TIMED_OUT, None
+            deadline = time.monotonic() + ctx.timeout_s
+            while True:
+                try:
+                    exit_code = proc.wait(timeout=1.0)
+                    watcher()  # 마지막 조각까지 스캔
+                    return COMPLETED, exit_code
+                except subprocess.TimeoutExpired:
+                    watcher()
+                    if time.monotonic() >= deadline:
+                        kill_tree(proc.pid)
+                        proc.wait()
+                        return TIMED_OUT, None
 
 
 def kill_tree(root_pid: int) -> None:

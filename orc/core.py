@@ -81,6 +81,7 @@ def execute_run(cfg: Config, db: Db, provider: str, task_prompt: str,
         timeout_s=timeout_s or cfg.timeout_s,
         session_id=session_id,
         on_spawn=lambda pid: db.record_pid(run_id, pid),
+        on_session=lambda sid: db.set_run_session(run_id, sid),
     )
 
     started = time.monotonic()
