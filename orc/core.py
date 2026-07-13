@@ -7,6 +7,7 @@ import time
 import uuid
 from pathlib import Path
 
+from . import gitspace
 from .adapters import make_adapter
 from .adapters.base import TaskContext
 from .config import Config
@@ -30,6 +31,13 @@ Writing the status file must be the last thing you do.
 LANGUAGE_NOTE = (
     "All user-facing text you produce (NEEDS_INPUT question text and options,"
     " and the status file summary) MUST be written in {language}."
+)
+
+GIT_HYGIENE_NOTE = (
+    "This workspace is git-managed and the orchestrator commits ALL files"
+    " (git add -A) after your run. If you create runtime artifacts (virtualenvs,"
+    " database files, caches, build output), add them to .gitignore so they are"
+    " not committed."
 )
 
 REPORT_RETRY_PROMPT = (
@@ -63,6 +71,8 @@ def execute_run(cfg: Config, db: Db, provider: str, task_prompt: str,
     protocol = STATUS_PROTOCOL.format(status_path=status_path)
     if cfg.user_language:
         protocol += LANGUAGE_NOTE.format(language=cfg.user_language) + "\n"
+    if gitspace.is_git_repo(workspace):
+        protocol += GIT_HYGIENE_NOTE + "\n"
     ctx = TaskContext(
         run_id=run_id,
         prompt=task_prompt + "\n" + protocol,
