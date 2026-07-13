@@ -207,7 +207,13 @@ class Daemon:
             self._log(f"task {task_id}: 리뷰 {r['verdict']}"
                       f" — {(r['summary'] or '')[:80]}")
         except Exception as e:
-            self._log(f"task {task_id}: 리뷰 실패(권고 생략) — {e!r}")
+            # REVIEW 푸시가 버튼 없이 나갔으므로(리뷰 대기 안내), 실패해도
+            # 판정 불능 알림으로 완료 버튼이 도착하게 한다
+            self._log(f"task {task_id}: 리뷰 실패 — {e!r}")
+            self.db.add_notification(task_id, "REVIEW_VERDICT",
+                                     {"verdict": "UNKNOWN",
+                                      "summary": f"리뷰 실행 실패: {e}",
+                                      "issues": [], "provider": provider})
 
     def _log_state(self) -> None:
         """상태 변화 시에만 IDLE/WAITING 로그 (스팸 방지)."""

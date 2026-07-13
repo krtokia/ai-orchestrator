@@ -378,10 +378,17 @@ class TelegramMessenger:
         if note["kind"] == "REVIEW":
             summary = self._last_summary(task_id)
             report = f"\n보고: {summary}" if summary else ""
-            self.send(f"✅ {head}\n구현 완료 → REVIEW.{report}"
-                      f"\n결과 확인 후 완료 처리하세요.",
-                      buttons=[[{"text": "완료 처리 (DONE)",
-                                 "callback_data": f"cmp:{task_id}"}]])
+            # 리뷰어가 붙는 Task는 완료 버튼을 리뷰 권고 메시지 하나로 모은다
+            reviewing = (self.cfg.reviewer.get("enabled")
+                         and gitspace.is_git_repo(Path(task["workspace"])))
+            if reviewing:
+                self.send(f"✅ {head}\n구현 완료 → REVIEW.{report}"
+                          f"\n🔍 리뷰어 검토 중 — 권고가 곧 도착한다.")
+            else:
+                self.send(f"✅ {head}\n구현 완료 → REVIEW.{report}"
+                          f"\n결과 확인 후 완료 처리하세요.",
+                          buttons=[[{"text": "완료 처리 (DONE)",
+                                     "callback_data": f"cmp:{task_id}"}]])
             self._log(f"푸시: task {task_id} REVIEW")
             return
         if reason == "NEEDS_INPUT":
@@ -413,6 +420,8 @@ class TelegramMessenger:
             lines.append(f"🔍❌ {head}\n리뷰({provider}): 반려 권고")
         else:
             lines.append(f"🔍⚠️ {head}\n리뷰({provider}): 판정 불능 — 직접 확인 필요")
+            buttons = [[{"text": "직접 확인했음 — 완료 처리",
+                         "callback_data": f"cmp:{task_id}"}]]
         if summary:
             lines.append(f"소견: {_preview(summary, 300)}")
         for i, issue in enumerate(issues[:5], 1):
