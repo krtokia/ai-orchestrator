@@ -34,7 +34,7 @@ PLAN_ANCHOR = re.compile(r"계획 제안 \(플랜 Task (\d+)\)")
 
 HELP = """명령어 없이 **그냥 말하면 오퍼레이터 AI**가 알아서 분기한다
 (잡담=대답, 명확한 일=Task 투입, 큰 일=플래너, 상태 변경=확인 버튼).
-"지금 뭐 해?" 같은 질문도 됨. 초기화: /newop
+"지금 뭐 해?" 같은 질문도 됨. 교체: /op <이름> / 초기화: /newop
 
 orc 원격 명령 (판단 없이 즉시 실행되는 직통 경로):
 /add <워크스페이스> [claude|codex] <프롬프트> — Task 투입
@@ -72,6 +72,7 @@ BOT_COMMANDS = [
     ("release", "RUNNING 잔류 복구: /release <id>"),
     ("ws", "워크스페이스 목록"),
     ("newws", "워크스페이스 생성: /newws <이름>"),
+    ("op", "오퍼레이터 확인/교체: /op [claude|codex]"),
     ("newop", "오퍼레이터 초기화 (세션·대화 이력 리셋)"),
     ("help", "전체 명령 설명"),
 ]
@@ -308,9 +309,18 @@ class TelegramMessenger:
             self._log(f"오퍼레이터 실행 실패: {e!r}")
             result = {"error": f"실행 실패 ({e})"}
         if "error" in result:
-            self.send(f"🤖 판단 실패 ({result['error']}) — 명령어(/help)로"
-                      f" 다시 시도해달라", chat_id=chat_id)
+            # 형식 붕괴(계약 위반)가 연속되면 세션 오염으로 보고 자동 초기화 (§18)
+            bad = int(self.db.get_setting("operator_bad") or 0) + 1
+            note = ""
+            if bad >= 2:
+                self.db.set_setting("operator_session_id", "")
+                bad = 0
+                note = "\n연속 실패 — 세션을 자동 초기화했다 (대화 기억은 유지)"
+            self.db.set_setting("operator_bad", str(bad))
+            self.send(f"🤖 판단 실패 ({result['error']}) — 다시 말하거나"
+                      f" 명령어(/help)를 써달라{note}", chat_id=chat_id)
             return
+        self.db.set_setting("operator_bad", "0")
         notes, confirms = [], []
         for a in result["actions"]:
             if a["type"] in GATED_ACTIONS:
@@ -420,6 +430,8 @@ class TelegramMessenger:
             if cmd == "/newop":
                 self.db.reset_operator()
                 return "오퍼레이터 초기화 — 세션·대화 이력을 비웠다. 새 출발"
+            if cmd == "/op":
+                return self._cmd_op(args[0].lower() if args else None)
             if cmd == "/approve" and len(args) == 1:
                 t = tasks.approve_plan(self.db, int(args[0]))
                 return (f"계획 승인 — Task {t['id']}(1번) READY,"
@@ -443,6 +455,24 @@ class TelegramMessenger:
         except ValueError:
             return "인자 형식 오류. /help 참고"
         return "알 수 없는 명령 또는 인자 부족. /help 참고"
+
+    def _cmd_op(self, arg: str | None) -> str:
+        """오퍼레이터 교체 (§18). 세션은 폐기하되 대화 이력(DB)은 유지 —
+        새 모델이 이력 재주입으로 대화를 이어받는다."""
+        cur = (self.db.get_setting("operator_provider")
+               or self.cfg.operator.get("provider") or self.cfg.default_provider)
+        avail = ", ".join(sorted(self.cfg.providers))
+        if arg is None:
+            return (f"오퍼레이터: {cur}\n사용 가능: {avail}\n"
+                    f"교체: /op <이름> — 세션은 새로 시작, 대화 기억은 이어받는다")
+        if arg not in self.cfg.providers:
+            return f"모르는 provider '{arg}'. 사용 가능: {avail}"
+        if arg == cur:
+            return f"이미 {arg}가 오퍼레이터다"
+        self.db.set_setting("operator_provider", arg)
+        self.db.set_setting("operator_session_id", "")  # 세션 폐기 (이력은 유지)
+        return (f"오퍼레이터 교체: {cur} → {arg}\n"
+                f"다음 메시지부터 {arg}가 대화 이력을 이어받아 응답한다")
 
     def _cmd_auto(self, arg: str | None) -> str:
         if arg in ("on", "off"):

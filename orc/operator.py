@@ -107,7 +107,9 @@ def run_operator(cfg: Config, db: Db, message: str, workspaces: dict,
                  auto_on: bool) -> dict:
     """자유 텍스트 1건 처리. {"reply", "actions"} 또는 {"error"} 반환."""
     ocfg = cfg.operator
-    provider = ocfg.get("provider") or cfg.default_provider
+    # 교체 토글(/op, settings)이 설정 파일보다 우선 — 재시작 없이 반영
+    provider = (db.get_setting("operator_provider")
+                or ocfg.get("provider") or cfg.default_provider)
     rotate = int(ocfg.get("rotate_turns") or 30)
     turns = int(db.get_setting("operator_turns") or 0)
     session = db.get_setting("operator_session_id") or None
