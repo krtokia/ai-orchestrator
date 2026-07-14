@@ -72,6 +72,7 @@ BOT_COMMANDS = [
     ("release", "RUNNING 잔류 복구: /release <id>"),
     ("ws", "워크스페이스 목록"),
     ("newws", "워크스페이스 생성: /newws <이름>"),
+    ("usage", "claude 구독 사용량 (세션/주간 한도 %)"),
     ("op", "오퍼레이터 확인/교체: /op [claude|codex]"),
     ("newop", "오퍼레이터 초기화 (세션·대화 이력 리셋)"),
     ("help", "전체 명령 설명"),
@@ -433,6 +434,9 @@ class TelegramMessenger:
                         " 이전 수다는 기억에서 내렸고 기록으로는 보존된다")
             if cmd == "/op":
                 return self._cmd_op(args[0].lower() if args else None)
+            if cmd == "/usage":
+                from ..usage import fetch_claude_usage, render_usage
+                return render_usage(fetch_claude_usage())
             if cmd == "/approve" and len(args) == 1:
                 t = tasks.approve_plan(self.db, int(args[0]))
                 return (f"계획 승인 — Task {t['id']}(1번) READY,"
