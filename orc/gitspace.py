@@ -127,6 +127,16 @@ def init_workspace(ws: Path) -> str:
     return "main"
 
 
+def branch_has_changes(ws: Path, task_id: int, base_branch: str) -> bool:
+    """task 브랜치에 base 대비 새 커밋이 있는가 (§18 — 무변경이면 리뷰 생략)."""
+    branch = branch_name(task_id)
+    if not _git_ok(ws, "rev-parse", "--verify", f"refs/heads/{branch}"):
+        return False
+    if not _git_ok(ws, "rev-parse", "--verify", f"refs/heads/{base_branch}"):
+        return True  # base를 못 찾으면 판단 불가 — 리뷰를 태우는 쪽이 안전
+    return not _git_ok(ws, "merge-base", "--is-ancestor", branch, base_branch)
+
+
 def merge_task_branch(ws: Path, task_id: int, base_branch: str) -> dict:
     """complete 승인 시 task 브랜치를 base로 클린 머지.
 

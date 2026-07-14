@@ -205,6 +205,19 @@ class Daemon:
         if not gitspace.is_git_repo(Path(task["workspace"])):
             return  # diff 기반 리뷰는 git workspace 한정
         task_id = task["id"]
+        base = task.get("base_branch") or self.cfg.base_branch
+        if not gitspace.branch_has_changes(Path(task["workspace"]), task_id, base):
+            # 인사에 코드 리뷰 태우지 않기 (§18) — 변경이 없으면 리뷰 생략
+            self.db.add_review(task_id, run_id, "-", "APPROVE",
+                               "변경 없음 — 리뷰 생략", [], "")
+            self.db.add_notification(task_id, "REVIEW_VERDICT",
+                                     {"verdict": "APPROVE",
+                                      "summary": "변경 없음 — 리뷰 생략",
+                                      "issues": [], "provider": "orc"})
+            self._log(f"task {task_id}: 변경 없음 — 리뷰 생략")
+            if self._auto_complete_on():
+                self._auto_complete(task_id)
+            return
         provider = (task.get("reviewer") or self.cfg.reviewer.get("provider")
                     or self.cfg.default_provider)
         self._log(f"task {task_id}: 리뷰어 실행 ({provider})")

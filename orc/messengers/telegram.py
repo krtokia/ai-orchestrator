@@ -32,7 +32,11 @@ ANSWER_ANCHOR = re.compile(r"/answer (\d+) (\S+)")
 # 계획 제안 메시지의 답장 앵커 — 답장하면 수정지시/질문 (§17-B·C)
 PLAN_ANCHOR = re.compile(r"계획 제안 \(플랜 Task (\d+)\)")
 
-HELP = """orc 원격 명령:
+HELP = """명령어 없이 **그냥 말하면 오퍼레이터 AI**가 알아서 분기한다
+(잡담=대답, 명확한 일=Task 투입, 큰 일=플래너, 상태 변경=확인 버튼).
+"지금 뭐 해?" 같은 질문도 됨. 초기화: /newop
+
+orc 원격 명령 (판단 없이 즉시 실행되는 직통 경로):
 /add <워크스페이스> [claude|codex] <프롬프트> — Task 투입
 /plan <워크스페이스> [claude|codex] <목표+컨텍스트> — 플랜 Task 투입
   (인터뷰 → 계획 제안 → 승인. 이미 정한 것도 함께 적으면 다시 묻지 않는다)
@@ -68,6 +72,7 @@ BOT_COMMANDS = [
     ("release", "RUNNING 잔류 복구: /release <id>"),
     ("ws", "워크스페이스 목록"),
     ("newws", "워크스페이스 생성: /newws <이름>"),
+    ("newop", "오퍼레이터 초기화 (세션·대화 이력 리셋)"),
     ("help", "전체 명령 설명"),
 ]
 
@@ -274,6 +279,11 @@ class TelegramMessenger:
         reply = None
         if msg.get("reply_to_message") and not text.startswith("/"):
             reply = self._answer_by_reply(msg, text)
+        if reply is None and not text.startswith("/") \
+                and self.cfg.operator.get("enabled", True):
+            # 자유 텍스트 → 오퍼레이터 (§18 라우팅 ③). 응답은 흐름 안에서 전송
+            self._operator_flow(text, chat_id)
+            return
         if reply is None:
             try:
                 reply = self.dispatch_command(text)
@@ -281,6 +291,89 @@ class TelegramMessenger:
                 reply = f"오류: {e}"
         self.send_long(reply, chat_id=chat_id)
         self._log(f"명령 처리: chat {chat_id} {_preview(text, 40)!r}")
+
+    # --- 오퍼레이터 (§18) ---
+
+    def _operator_flow(self, text: str, chat_id: int) -> None:
+        self._log(f"오퍼레이터: {_preview(text, 60)!r}")
+        try:
+            self.api("sendChatAction", chat_id=chat_id, action="typing")
+        except (TelegramError, urllib.error.URLError, OSError):
+            pass  # 타이핑 표시는 장식
+        from ..operator import GATED_ACTIONS, run_operator
+        try:
+            result = run_operator(self.cfg, self.db, text, self.workspaces,
+                                  self._auto_state())
+        except Exception as e:
+            self._log(f"오퍼레이터 실행 실패: {e!r}")
+            result = {"error": f"실행 실패 ({e})"}
+        if "error" in result:
+            self.send(f"🤖 판단 실패 ({result['error']}) — 명령어(/help)로"
+                      f" 다시 시도해달라", chat_id=chat_id)
+            return
+        notes, confirms = [], []
+        for a in result["actions"]:
+            if a["type"] in GATED_ACTIONS:
+                confirms.append(a)
+            else:
+                notes.append(self._run_action(a))
+        reply = result["reply"]
+        if notes:
+            reply += "\n" + "\n".join(notes)
+        self.send_long(reply, chat_id=chat_id)
+        for a in confirms:
+            self._send_confirm(a, chat_id)
+
+    def _auto_state(self) -> bool:
+        v = self.db.get_setting("auto_complete")
+        if v is not None:
+            return v == "on"
+        return bool(self.cfg.reviewer.get("auto_complete"))
+
+    def _run_action(self, a: dict) -> str:
+        """즉시 실행 액션 (add_task/add_plan/answer) — 명령어와 동일 경로."""
+        try:
+            if a["type"] in ("add_task", "add_plan"):
+                name = str(a.get("workspace") or "")
+                if name not in self.workspaces:
+                    return f"⚠️ 액션 무시 — 모르는 워크스페이스 '{name}'"
+                workspace = Path(self.workspaces[name])
+                if not workspace.is_dir():
+                    return f"⚠️ 액션 무시 — 경로 없음: {workspace}"
+                prompt = str(a.get("prompt") or "").strip()
+                if not prompt:
+                    return "⚠️ 액션 무시 — prompt 없음"
+                provider = a.get("provider") or self.cfg.default_provider
+                if provider not in self.cfg.providers:
+                    return f"⚠️ 액션 무시 — 모르는 provider '{provider}'"
+                kind = "plan" if a["type"] == "add_plan" else "work"
+                task_id = tasks.add(self.db, prompt, workspace, provider,
+                                    kind=kind)
+                label = "플랜" if kind == "plan" else "Task"
+                return f"→ {label} {task_id} 투입 [{provider}] ({name})"
+            if a["type"] == "answer":
+                t = tasks.answer(self.db, int(a.get("task_id") or 0),
+                                 str(a.get("question_id") or ""),
+                                 str(a.get("text") or ""))
+                return f"→ Task {t['id']} 답변 등록 ({t['state']})"
+        except (tasks.TaskError, ValueError) as e:
+            return f"⚠️ 액션 실패 — {e}"
+        return "⚠️ 액션 무시 — 알 수 없는 형식"
+
+    CONFIRM_LABELS = {"approve": "계획 {id} 승인 — 실행 시작",
+                      "cancel": "Task {id} 취소",
+                      "complete": "Task {id} 완료 처리(+머지)",
+                      "unblock": "Task {id} 차단 해제 재시도"}
+
+    def _send_confirm(self, a: dict, chat_id: int) -> None:
+        """상태 변경 대행은 2단계: 대화가 인식, 버튼이 확정 (§18)."""
+        target = int(a.get("plan_id") or a.get("task_id") or 0)
+        label = self.CONFIRM_LABELS[a["type"]].format(id=target)
+        self.send(f"⚠️ 확인 필요: {label}",
+                  buttons=[[{"text": "실행",
+                             "callback_data": f"opx:{a['type']}:{target}"},
+                            {"text": "아니오", "callback_data": "opn:"}]],
+                  chat_id=chat_id)
 
     def _answer_by_reply(self, msg: dict, text: str) -> str | None:
         """봇 메시지에 답장한 자유 텍스트 해석: 질문 메시지면 답변 등록,
@@ -324,6 +417,9 @@ class TelegramMessenger:
                 return self._cmd_add(text, kind="plan")
             if cmd == "/auto":
                 return self._cmd_auto(args[0].lower() if args else None)
+            if cmd == "/newop":
+                self.db.reset_operator()
+                return "오퍼레이터 초기화 — 세션·대화 이력을 비웠다. 새 출발"
             if cmd == "/approve" and len(args) == 1:
                 t = tasks.approve_plan(self.db, int(args[0]))
                 return (f"계획 승인 — Task {t['id']}(1번) READY,"
@@ -528,7 +624,33 @@ class TelegramMessenger:
             first = tasks.approve_plan(self.db, int(parts[1]))
             self._edit_append(msg, f"➡️ 승인됨 — Task {first['id']}(1번) READY")
             return f"승인 — Task {first['id']} 실행 시작"
+        if parts[0] == "opx" and len(parts) == 3:
+            note = self._apply_gated(parts[1], int(parts[2]))
+            self._edit_append(msg, f"➡️ {note}")
+            return note
+        if parts[0] == "opn":
+            self._edit_append(msg, "➡️ 실행 안 함")
+            return "실행 안 함"
         return "알 수 없는 버튼"
+
+    def _apply_gated(self, action: str, target: int) -> str:
+        """오퍼레이터 대행 확정 버튼 → 명령어와 동일 경로 실행 (§18)."""
+        if action == "approve":
+            t = tasks.approve_plan(self.db, target)
+            return f"승인 — Task {t['id']} 실행 시작"
+        if action == "cancel":
+            t = tasks.cancel(self.db, target)
+            return f"Task {target} 취소됨"
+        if action == "complete":
+            t = tasks.complete(self.db, target, self.cfg)
+            note = _merge_note(t["merge"])
+            if t.get("chain_next"):
+                note += f" → 다음 계획 Task {t['chain_next']} 자동 READY"
+            return f"Task {target} 완료 {note}"
+        if action == "unblock":
+            tasks.unblock(self.db, target)
+            return f"Task {target} 재시도 (READY)"
+        return "알 수 없는 액션"
 
     def _edit_append(self, msg: dict, suffix: str) -> None:
         """원본 메시지에 결과를 덧붙이고 버튼을 제거한다. 실패해도 답변 처리는 유효."""

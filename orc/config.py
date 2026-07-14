@@ -17,6 +17,12 @@ DEFAULTS = {
         "auto_complete": False,           # APPROVE 시 자동 머지. 실행 중 토글(/auto)이 우선
         "feedback_loop": True,            # REJECT 시 같은 세션 자동 재작업 (상한 2회, §16-A)
     },
+    "operator": {                         # 자유 텍스트 진입점 (§18)
+        "enabled": True,
+        "provider": "claude",             # null이면 default_provider
+        "timeout_s": 90,                  # 대화 상대라 짧게
+        "rotate_turns": 30,               # 세션 회전 주기 (오염 수명 상한)
+    },
     "workspaces": {},                     # 별명 → 경로 (텔레그램 /add용)
     "workspace_root": "~/orc-workspaces", # 텔레그램 /newws가 새 워크스페이스를 만들 위치
     "providers": {
@@ -42,6 +48,7 @@ class Config:
     base_branch: str
     user_language: str | None = None
     reviewer: dict = field(default_factory=dict)
+    operator: dict = field(default_factory=dict)
     providers: dict = field(default_factory=dict)
     telegram: dict = field(default_factory=dict)
     workspaces: dict = field(default_factory=dict)
@@ -69,6 +76,9 @@ def load_config(path: str | None) -> Config:
         reviewer = dict(DEFAULTS["reviewer"])
         reviewer.update(loaded.get("reviewer", {}))
         data["reviewer"] = reviewer
+        operator = dict(DEFAULTS["operator"])
+        operator.update(loaded.get("operator", {}))
+        data["operator"] = operator
     return Config(
         db_path=(base / data["db_path"]).resolve(),
         runs_dir=(base / data["runs_dir"]).resolve(),
@@ -78,6 +88,7 @@ def load_config(path: str | None) -> Config:
         base_branch=data["base_branch"],
         user_language=data["user_language"],
         reviewer=data["reviewer"],
+        operator=data["operator"],
         providers=data["providers"],
         telegram=data["telegram"],
         workspaces=data["workspaces"],

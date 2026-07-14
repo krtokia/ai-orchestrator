@@ -76,6 +76,13 @@ CREATE TABLE IF NOT EXISTS notifications (
     sent_at TEXT                  -- NULL = 미전송 아웃박스 (메신저 어댑터가 드레인)
 );
 
+CREATE TABLE IF NOT EXISTS operator_chat (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    role TEXT NOT NULL,           -- user | operator (§18 대화 이력 — 세션의 원본)
+    text TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,         -- 실행 중 토글 (데몬·어댑터 공유, 설정 파일보다 우선)
     value TEXT NOT NULL
@@ -390,6 +397,27 @@ class Db:
             "INSERT INTO settings (key, value) VALUES (?, ?)"
             " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             (key, value))
+        self.conn.commit()
+
+    # --- operator (자유 텍스트 진입점, §18) ---
+
+    def add_chat(self, role: str, text: str) -> int:
+        cur = self.conn.execute(
+            "INSERT INTO operator_chat (role, text, created_at) VALUES (?, ?, ?)",
+            (role, text, _now()))
+        self.conn.commit()
+        return cur.lastrowid
+
+    def recent_chat(self, n: int = 20) -> list[dict]:
+        rows = self.conn.execute(
+            "SELECT * FROM operator_chat ORDER BY id DESC LIMIT ?", (n,))
+        return [dict(r) for r in reversed(rows.fetchall())]
+
+    def reset_operator(self) -> None:
+        """/newop — 세션·이력 폐기, 새 출발 (§18 수동 리셋)."""
+        self.conn.execute("DELETE FROM operator_chat")
+        self.conn.execute("DELETE FROM settings WHERE key IN"
+                          " ('operator_session_id', 'operator_turns')")
         self.conn.commit()
 
     # --- notifications (메신저 아웃박스) ---

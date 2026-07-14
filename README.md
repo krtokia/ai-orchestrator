@@ -62,6 +62,8 @@ MVP 단순화: 직접 추가한 Task는 곧바로 READY(PROPOSED는 플래너 �
 
 **사용자 대면 언어**: `orc.json`의 `user_language`(기본 Korean)가 프로토콜에 주입되어 에이전트의 질문·보고 텍스트 언어를 강제한다.
 
+**오퍼레이터** (v0.8, 오퍼레이터 AI 세 번째 조각, `orc/operator.py` — [설계 §18](docs/design_snapshot_v0_1.md)): 텔레그램에 **명령어 없이 아무 말이나 치면** 오퍼레이터 AI가 분기한다 — 잡담/상태 질문("지금 뭐 해?")은 대화체로 답하고, 명확한 일은 add_task, 크거나 모호한 요구는 add_plan(플래너), 기존 Task 지시는 answer/approve/cancel/complete/unblock 액션으로. 상태 변경 대행은 **확인 버튼 2단계**(대화가 인식, 버튼이 확정), add_task/add_plan/answer는 즉시. 매 호출 시스템 현황(미종결 Task·실행 중 Run·경과 시간·auto 상태)을 주입. 세션은 resume으로 잇되 **캐시일 뿐** — 원본은 DB(operator_chat), 30턴마다 회전, 프로토콜은 매 턴 재주입, 산출(operator.json)은 매 턴 기계 검증 (대화 오염 대책, §18). 수동 리셋 `/newop`. `/` 명령어는 오퍼레이터를 거치지 않는 직통 경로(시스템 메시지체)로 유지. 부수: **무변경 Task는 리뷰어 스킵**("변경 없음" 자동 판정 — 인사에 코드 리뷰 안 태움).
+
 **계획 검토 UX** (v0.6.x — [설계 §17](docs/design_snapshot_v0_1.md)): 계획 제안 시 요약 푸시 + **전문 md 문서 첨부**(sendDocument, stdlib multipart — 채팅 4,096자 한계 우회). 제안 메시지에 **답장하면 수정지시/질문**: 수정이면 플래너가 같은 세션에서 plan.json 전체를 다시 써서 이전 PROPOSED를 자동 대체, 질문이면 계획을 바꾸지 않고 NEEDS_INPUT으로 답+되묻기(판별은 플래너 몫, 프로토콜 지시). 승인 전 한정·횟수 무제한, CLI는 `orc task revise`. `/show`는 채팅에 상태 한 줄 + **상세 전문을 md 문서 첨부**(프롬프트·완료 조건·열린 질문·마지막 보고, 실패 시 텍스트 폴백), 긴 응답은 줄 경계 분할 전송.
 
 **플래너** (오퍼레이터 AI 두 번째 조각, v0.6 — [설계 §14](docs/design_snapshot_v0_1.md)): `/plan`(또는 `orc plan`)으로 목표+자유 컨텍스트를 던지면 플래너가 **일반 Task로** 실행되어 요구사항을 인터뷰한다(NEEDS_INPUT 왕복 무제한 — 프로토콜이 "많이 물을수록 좋다"로 지시, 이미 준 정보는 다시 묻지 않음). 산출된 plan.json이 유효하면 자식 Task들을 PROPOSED로 등록(+플랜 DONE, 한 트랜잭션)하고 계획 요약을 Task id와 함께 푸시한다. [전체 승인] 버튼(또는 `/approve`)으로 1번만 READY, 이후 **머지 완료마다 다음 seq가 자동 READY**(선형 체인, `complete()`에서 결정적으로). 승인 전 개별 제외는 `/cancel <id>`(체인이 건너뜀). plan.json 누락/불량·tasks 10개 초과는 `BLOCKED(PLAN_MISSING)` 격리(세션 보존 — unblock 시 같은 세션에서 재작성). 각 Task의 `done_criteria`는 구현 프롬프트와 리뷰어 프롬프트에 병합된다. 손테스트: [docs/manual-test-planner.md](docs/manual-test-planner.md)
@@ -92,11 +94,13 @@ MVP 단순화: 직접 추가한 Task는 곧바로 READY(PROPOSED는 플래너 �
 
 **계획 검토 UX 구현** (2026-07-14, §17 승인→구현): 오프라인 e2e — 전문 문서 첨부, 답장 수정지시→옛 제안 3건 취소·새 2건 대체(같은 세션), 질문 답장→답+되묻기→계획 유지, 승인 후 수정 거부, 분할 전송 무손실. sendDocument는 실 API로도 검증.
 
+**v0.8 오퍼레이터 구현** (2026-07-14, §18 승인→구현): 오프라인 e2e — 잡담(액션 0)/상태 질문(실행 현황 주입, resume 세션)/작업 지시(Task 자동 투입)/취소 대행(확인 버튼 확정 후에만)/[아니오] 무시/30턴 세션 회전(새 세션+이력 재주입)/불량 operator.json 격리/무변경 Task 리뷰 스킵 통과. §17 회귀 통과.
+
 다음 작업 (우선순위 순):
 
-1. **v0.8 오퍼레이터 라우팅 — 설계 초안 승인 대기**: [design_snapshot_v0_1.md §18](docs/design_snapshot_v0_1.md). 자유 텍스트 → 어댑터가 오퍼레이터 스폰(상주 세션 resume) → operator.json(reply+actions) → 답변 푸시 + add_task/add_plan 번역. 상태 변경(approve 등)은 사람 전용 유지. 부수: 무변경 Task 리뷰어 스킵. 승인 후 구현 착수
-2. 실봇 손테스트 — 플래너 체인 + 자동 완료 + v0.7 + 계획 검토(문서·답장 수정) ([manual-test-planner.md](docs/manual-test-planner.md))
-3. Task 완료 조건(필수 산출물) 검증 (설계 §11 미결 0번)
+1. **실봇 손테스트** — 오퍼레이터 자유 대화 + 플래너 체인 + 자동 완료 + v0.7 + 계획 검토 ([manual-test-planner.md](docs/manual-test-planner.md))
+2. Task 완료 조건(필수 산출물) 검증 (설계 §11 미결 0번)
+3. §6 워크스페이스별 지식 저장소 — 오퍼레이터가 프로젝트 맥락을 얻는 다음 단계 (북극성 §15)
 
 장기 방향(북극성): 자유 텍스트 → 상주 오퍼레이터 AI 라우팅 + 워크스페이스별 지식 저장소 — [design_snapshot_v0_1.md §15](docs/design_snapshot_v0_1.md), §6 데이터 이원화. 설계 결정 시 §15와 충돌하는지 확인.
 
@@ -109,6 +113,7 @@ MVP 단순화: 직접 추가한 Task는 곧바로 READY(PROPOSED는 플래너 �
 - `orc/gitspace.py` — 브랜치·주차 규칙 (결정적 git 명령만, 에이전트에게 브랜치 지시 안 함)
 - `orc/core.py` — Run 오케스트레이션: 프롬프트에 상태 파일 프로토콜 주입, UNKNOWN 재요청, run_state 판정
 - `orc/adapters/` — 공급자 어댑터 (`base.py`에 spawn 불변식: setsid, 트리 kill, stdin 차단, 권한 모드 강제)
+- `orc/operator.py` — 오퍼레이터 (자유 텍스트 분기: 상태 주입, 상주 세션+회전, operator.json 계약)
 - `orc/messengers/` — 메신저 어댑터 (아웃박스 소비 + 입력→Task 명령 매핑 계약. 현재 `telegram.py`, Slack/자체 앱은 같은 계약의 구현체로 추가)
 - `orc/envelope.py` — 봉투 계약과 상태 파일 파싱 (stdout 구제 금지)
 - `orc/db.py` — SQLite 운영 장부
