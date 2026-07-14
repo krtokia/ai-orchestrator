@@ -221,8 +221,13 @@ class Db:
     def register_plan(self, plan_task: dict, items: list[dict],
                       payload: dict, plan_fields: dict) -> list[int]:
         """plan.json 유효 판정 후: 자식 PROPOSED 등록 + 플랜 Task 전이(DONE) +
-        PLAN_PROPOSED 알림을 한 트랜잭션으로 (부분 등록 잔류 방지, §14)."""
+        PLAN_PROPOSED 알림을 한 트랜잭션으로 (부분 등록 잔류 방지, §14).
+        재등록(수정지시 후)이면 이전 제안의 PROPOSED를 취소한다 — 대체 (§17-B)."""
         now = _now()
+        self.conn.execute(
+            "UPDATE tasks SET state = 'CANCELLED', updated_at = ?"
+            " WHERE plan_id = ? AND state = 'PROPOSED'",
+            (now, plan_task["id"]))
         child_ids = []
         for seq, item in enumerate(items, 1):
             cur = self.conn.execute(

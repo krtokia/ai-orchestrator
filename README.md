@@ -62,6 +62,8 @@ MVP 단순화: 직접 추가한 Task는 곧바로 READY(PROPOSED는 플래너 �
 
 **사용자 대면 언어**: `orc.json`의 `user_language`(기본 Korean)가 프로토콜에 주입되어 에이전트의 질문·보고 텍스트 언어를 강제한다.
 
+**계획 검토 UX** (v0.6.x — [설계 §17](docs/design_snapshot_v0_1.md)): 계획 제안 시 요약 푸시 + **전문 md 문서 첨부**(sendDocument, stdlib multipart — 채팅 4,096자 한계 우회). 제안 메시지에 **답장하면 수정지시/질문**: 수정이면 플래너가 같은 세션에서 plan.json 전체를 다시 써서 이전 PROPOSED를 자동 대체, 질문이면 계획을 바꾸지 않고 NEEDS_INPUT으로 답+되묻기(판별은 플래너 몫, 프로토콜 지시). 승인 전 한정·횟수 무제한, CLI는 `orc task revise`. `/show`는 전문 표시(+완료 조건), 긴 응답은 줄 경계 분할 전송.
+
 **플래너** (오퍼레이터 AI 두 번째 조각, v0.6 — [설계 §14](docs/design_snapshot_v0_1.md)): `/plan`(또는 `orc plan`)으로 목표+자유 컨텍스트를 던지면 플래너가 **일반 Task로** 실행되어 요구사항을 인터뷰한다(NEEDS_INPUT 왕복 무제한 — 프로토콜이 "많이 물을수록 좋다"로 지시, 이미 준 정보는 다시 묻지 않음). 산출된 plan.json이 유효하면 자식 Task들을 PROPOSED로 등록(+플랜 DONE, 한 트랜잭션)하고 계획 요약을 Task id와 함께 푸시한다. [전체 승인] 버튼(또는 `/approve`)으로 1번만 READY, 이후 **머지 완료마다 다음 seq가 자동 READY**(선형 체인, `complete()`에서 결정적으로). 승인 전 개별 제외는 `/cancel <id>`(체인이 건너뜀). plan.json 누락/불량·tasks 10개 초과는 `BLOCKED(PLAN_MISSING)` 격리(세션 보존 — unblock 시 같은 세션에서 재작성). 각 Task의 `done_criteria`는 구현 프롬프트와 리뷰어 프롬프트에 병합된다. 손테스트: [docs/manual-test-planner.md](docs/manual-test-planner.md)
 
 **자동 완료** (`/auto on|off`, 기본 off): 켜면 리뷰어 APPROVE 시 사람 버튼 없이 complete(머지+체인 승격)까지 자동 — 계획 승인 한 번으로 체인 전체가 무인 완주된다. 토글은 DB `settings`에 저장되어 **재시작 없이** 데몬에 반영(판단 시점마다 조회). 실패(충돌 등) 시 REVIEW 유지 + `🤖⚠️` 푸시로 사람 폴백, REJECT/판정 불능은 자동 대상 아님. 자동 완료된 Task의 권고 푸시엔 죽은 완료 버튼을 내보내지 않는다.
@@ -86,12 +88,13 @@ MVP 단순화: 직접 추가한 Task는 곧바로 READY(PROPOSED는 플래너 �
 
 **v0.7 실패 처리 구현** (2026-07-14, [설계 §16](docs/design_snapshot_v0_1.md) 승인→구현): A) 리뷰 REJECT → 같은 세션 자동 재작업(지적 사항을 feedback으로 전달, 상한 2회 후 사람 대기, `reviewer.feedback_loop` 기본 on). B) 체인 Task SEMANTIC 실패 → 재계획 플랜 자동 투입(원 계획+실패 보고+잔여 목록 조립, 계보당 1회), 새 계획 승인 시 실패 Task·잔여 PROPOSED 자동 취소. 오프라인 e2e: 반려→재작업→재리뷰 APPROVE(세션 동일), 상한 초과 정지, 실패→재계획→구체인 취소→새 체인 무인 완주 + 기존 A/B 시나리오 회귀 통과. auto+feedback 둘 다 켜면 "구현→리뷰→반려→수정→승인→머지" 완전 무인.
 
+**계획 검토 UX 구현** (2026-07-14, §17 승인→구현): 오프라인 e2e — 전문 문서 첨부, 답장 수정지시→옛 제안 3건 취소·새 2건 대체(같은 세션), 질문 답장→답+되묻기→계획 유지, 승인 후 수정 거부, 분할 전송 무손실. sendDocument는 실 API로도 검증.
+
 다음 작업 (우선순위 순):
 
-1. **계획 검토 UX — 설계 초안 승인 대기**: [design_snapshot_v0_1.md §17](docs/design_snapshot_v0_1.md). A) 계획 전문을 md 문서로 첨부 전송(sendDocument) + /show 전문화, B) 계획 제안에 답장 → 같은 세션 재계획(이전 제안 자동 대체, 승인 전 한정, 횟수 무제한), C) 답장이 질문이면 플래너가 답하고 되묻기 (봉투 계약 내). 승인 후 구현 착수
-2. 실봇 손테스트 — 플래너 체인 구간 + 자동 완료 + v0.7 ([manual-test-planner.md](docs/manual-test-planner.md))
-3. Task 완료 조건(필수 산출물) 검증 (설계 §11 미결 0번)
-4. v0.8 — 자유 텍스트 → 오퍼레이터 라우팅 (북극성 §15, 설계부터)
+1. 실봇 손테스트 — 플래너 체인 + 자동 완료 + v0.7 + 계획 검토(문서·답장 수정) ([manual-test-planner.md](docs/manual-test-planner.md))
+2. Task 완료 조건(필수 산출물) 검증 (설계 §11 미결 0번)
+3. v0.8 — 자유 텍스트 → 오퍼레이터 라우팅 (북극성 §15, 설계부터)
 
 장기 방향(북극성): 자유 텍스트 → 상주 오퍼레이터 AI 라우팅 + 워크스페이스별 지식 저장소 — [design_snapshot_v0_1.md §15](docs/design_snapshot_v0_1.md), §6 데이터 이원화. 설계 결정 시 §15와 충돌하는지 확인.
 

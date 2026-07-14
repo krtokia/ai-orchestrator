@@ -71,6 +71,11 @@ Rules:
 - "provider" is null (default) or one of: {providers}.
 Write the plan file BEFORE the status file. Then report TASK_DONE as instructed
 by the ORCHESTRATOR PROTOCOL (summary = one-line plan overview).
+
+If you receive USER FEEDBACK about a plan you already proposed:
+- Change request → write the revised FULL plan (all tasks, same path), then TASK_DONE.
+- Question only → do NOT rewrite the plan. Reply via NEEDS_INPUT: put your answer
+  in the question text, then ask whether to revise the plan or keep it as proposed.
 """
 
 REPORT_RETRY_PROMPT = (

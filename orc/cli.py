@@ -73,6 +73,10 @@ def main(argv=None) -> int:
     t_ans.add_argument("question_id")
     t_ans.add_argument("text")
 
+    t_rev = tsub.add_parser("revise", help="계획 제안에 수정지시/질문 (승인 전)")
+    t_rev.add_argument("task_id", type=int, help="플랜 Task id")
+    t_rev.add_argument("text")
+
     for name, help_text in [("complete", "REVIEW → DONE (+머지, 체인 승격)"),
                             ("approve", "플랜 승인 — 체인 첫 Task READY"),
                             ("unblock", "BLOCKED → READY (수동 해제)"),
@@ -191,6 +195,9 @@ def _task_command(args, cfg, db) -> int:
         return 0
     if tc == "approve":
         _print(tasks.approve_plan(db, args.task_id))
+        return 0
+    if tc == "revise":
+        _print(tasks.revise_plan(db, args.task_id, args.text))
         return 0
     if tc == "unblock":
         _print(tasks.unblock(db, args.task_id))

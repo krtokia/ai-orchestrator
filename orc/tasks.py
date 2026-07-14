@@ -35,6 +35,15 @@ FEEDBACK_PROMPT = (
     "Fix these problems, then finish the task again. The original task was:\n{prompt}"
 )
 
+PLAN_FEEDBACK_PROMPT = (
+    "The user reviewed your proposed plan and replied:\n{issues}\n"
+    "If this is a change request: write the REVISED FULL plan (all tasks, same"
+    " plan.json path) and report TASK_DONE again.\n"
+    "If it is only a question: do NOT rewrite the plan — answer via NEEDS_INPUT"
+    " (put your answer in the question text) and ask whether to revise or keep"
+    " the plan.\nThe original planning request was:\n{prompt}"
+)
+
 REPLAN_PROMPT = """[재계획] 아래 계획이 순차 실행 중 실패했다. 실패 지점부터의 대체 계획을 세워라.
 
 원 계획 요청:
@@ -182,9 +191,10 @@ def _execute_with_continuity(cfg: Config, db: Db, task: dict, workspace: Path,
                          f" -> {a['answer']}" for a in answers)
         followup = ANSWERS_PROMPT.format(answers=text, prompt=base_prompt)
     elif task.get("feedback"):
-        # 리뷰 반려 재작업: 지적 사항을 들고 같은 세션에서 수정 (§16-A)
-        followup = FEEDBACK_PROMPT.format(issues=task["feedback"],
-                                          prompt=base_prompt)
+        # 반려 재작업(§16-A) 또는 계획 수정지시(§17-B) — 같은 세션에서 반영
+        tmpl = PLAN_FEEDBACK_PROMPT if task.get("kind") == "plan" \
+            else FEEDBACK_PROMPT
+        followup = tmpl.format(issues=task["feedback"], prompt=base_prompt)
     elif session and (task["transient_retries"] > 0 or task.get("resume_next")):
         # TIMED_OUT 재시도 또는 INTERRUPTED 복구 후: 세션을 이어간다
         followup = CONTINUE_PROMPT.format(prompt=base_prompt)
@@ -323,6 +333,28 @@ def reject_rework(db: Db, task_id: int, summary: str, issues: list) -> dict:
                    review_retries=task["review_retries"] + 1,
                    feedback=text.strip() or "(사유 미기재 반려)")
     return db.get_task(task_id)
+
+
+def revise_plan(db: Db, plan_task_id: int, feedback_text: str) -> dict:
+    """계획 제안에 대한 수정지시/질문 (§17-B·C). 승인 전에만 — 플랜 Task를
+    READY로 되돌려 같은 세션에서 피드백을 반영하게 한다. 횟수 제한 없음."""
+    plan = db.get_task(plan_task_id)
+    if not plan or plan.get("kind") != "plan":
+        raise TaskError(f"Task {plan_task_id}는 플랜 Task가 아니다")
+    if plan["state"] != "DONE":
+        raise TaskError(f"수정할 계획 제안이 없다 (플랜 상태 {plan['state']})")
+    children = db.plan_children(plan_task_id)
+    if not children:
+        raise TaskError("등록된 계획이 없다")
+    for t in children:
+        if t["state"] not in ("PROPOSED", "CANCELLED"):
+            raise TaskError(f"이미 승인된 계획은 수정 불가 (Task {t['id']}"
+                            f" {t['state']}) — 보완은 /add, 실행 중 실패는 재계획")
+    if not feedback_text.strip():
+        raise TaskError("피드백 내용이 비어 있다")
+    db.update_task(plan_task_id, state="READY", requeued=1,
+                   feedback=feedback_text.strip())
+    return db.get_task(plan_task_id)
 
 
 def start_replan(cfg: Config, db: Db, failed_task: dict) -> int | None:

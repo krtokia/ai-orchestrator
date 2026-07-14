@@ -29,12 +29,15 @@ MAX_TEXT = 4000          # Telegram 한도 4096의 여유분
 PREVIEW = 60
 # 질문 메시지 본문에 박아둔 "/answer <task> <qid>" — 답장 답변의 파싱 앵커
 ANSWER_ANCHOR = re.compile(r"/answer (\d+) (\S+)")
+# 계획 제안 메시지의 답장 앵커 — 답장하면 수정지시/질문 (§17-B·C)
+PLAN_ANCHOR = re.compile(r"계획 제안 \(플랜 Task (\d+)\)")
 
 HELP = """orc 원격 명령:
 /add <워크스페이스> [claude|codex] <프롬프트> — Task 투입
 /plan <워크스페이스> [claude|codex] <목표+컨텍스트> — 플랜 Task 투입
   (인터뷰 → 계획 제안 → 승인. 이미 정한 것도 함께 적으면 다시 묻지 않는다)
 /approve <플랜id> — 계획 전체 승인 (1번 Task부터 순차 실행)
+  계획이 맘에 안 들면 제안 메시지에 **답장**으로 수정지시·질문 (승인 전, 횟수 무제한)
 /ws — 등록된 워크스페이스 목록
 /newws <이름> — 새 워크스페이스 생성(git init) + 등록
 /list [STATE] — Task 목록 (예: /list BLOCKED)
@@ -174,6 +177,45 @@ class TelegramMessenger:
         for cid in ([chat_id] if chat_id is not None else self.chat_ids):
             self.api("sendMessage", chat_id=cid, **payload)
 
+    def send_long(self, text: str, chat_id: int | None = None) -> None:
+        """4,096자 한도를 넘는 텍스트를 줄 경계에서 나눠 순서대로 전송."""
+        while text:
+            if len(text) <= MAX_TEXT:
+                self.send(text, chat_id=chat_id)
+                return
+            cut = text.rfind("\n", 0, MAX_TEXT)
+            if cut < MAX_TEXT // 2:
+                cut = MAX_TEXT  # 줄이 너무 길면 그냥 자른다
+            self.send(text[:cut], chat_id=chat_id)
+            text = text[cut:].lstrip("\n")
+
+    def send_document(self, filename: str, data: bytes,
+                      caption: str | None = None) -> None:
+        """파일 첨부 전송 (multipart, stdlib) — 계획 전문 등 채팅에 안 맞는
+        긴 텍스트용 (§17-A)."""
+        boundary = "----orc-doc-boundary"
+        for cid in self.chat_ids:
+            body = (f"--{boundary}\r\n"
+                    f'Content-Disposition: form-data; name="chat_id"\r\n\r\n'
+                    f"{cid}\r\n").encode()
+            if caption:
+                body += (f"--{boundary}\r\n"
+                         f'Content-Disposition: form-data; name="caption"\r\n'
+                         f"\r\n{caption[:1000]}\r\n").encode()
+            body += (f"--{boundary}\r\n"
+                     f'Content-Disposition: form-data; name="document";'
+                     f' filename="{filename}"\r\n'
+                     f"Content-Type: text/markdown\r\n\r\n").encode()
+            body += data + f"\r\n--{boundary}--\r\n".encode()
+            req = urllib.request.Request(
+                f"{self.api_base}/sendDocument", data=body,
+                headers={"Content-Type":
+                         f"multipart/form-data; boundary={boundary}"})
+            with urllib.request.urlopen(req, timeout=30) as r:
+                resp = json.load(r)
+            if not resp.get("ok"):
+                raise TelegramError(f"sendDocument: {resp}")
+
     # --- 메인 루프 ---
 
     def run(self) -> None:
@@ -237,21 +279,29 @@ class TelegramMessenger:
                 reply = self.dispatch_command(text)
             except tasks.TaskError as e:
                 reply = f"오류: {e}"
-        self.send(reply, chat_id=chat_id)
+        self.send_long(reply, chat_id=chat_id)
         self._log(f"명령 처리: chat {chat_id} {_preview(text, 40)!r}")
 
     def _answer_by_reply(self, msg: dict, text: str) -> str | None:
-        """질문 메시지에 답장 = 그 질문에 자유 답변. 답장 대상이 질문 메시지가
-        아니면 None을 돌려 일반 명령 경로로 넘긴다."""
+        """봇 메시지에 답장한 자유 텍스트 해석: 질문 메시지면 답변 등록,
+        계획 제안 메시지면 수정지시/질문 (§17). 어느 쪽도 아니면 None(명령 폴백)."""
         src = msg["reply_to_message"].get("text") or ""
         m = ANSWER_ANCHOR.search(src)
-        if not m:
-            return None
-        try:
-            task = tasks.answer(self.db, int(m.group(1)), m.group(2), text)
-        except tasks.TaskError as e:
-            return f"오류: {e}"
-        return self._answer_note(task)
+        if m:
+            try:
+                task = tasks.answer(self.db, int(m.group(1)), m.group(2), text)
+            except tasks.TaskError as e:
+                return f"오류: {e}"
+            return self._answer_note(task)
+        p = PLAN_ANCHOR.search(src)
+        if p:
+            try:
+                tasks.revise_plan(self.db, int(p.group(1)), text)
+            except tasks.TaskError as e:
+                return f"오류: {e}"
+            return (f"계획 피드백 접수 — 플래너가 같은 세션에서 반영한다"
+                    f" (수정이면 새 제안, 질문이면 답변이 온다)")
+        return None
 
     def _answer_note(self, task: dict) -> str:
         return (f"답변 저장 — Task {task['id']} {task['state']}"
@@ -390,7 +440,9 @@ class TelegramMessenger:
                  f"공급자: {t['provider']} / 재시도 {t['transient_retries']}"
                  f" / requeued {t['requeued']}",
                  f"워크스페이스: {t['workspace']}",
-                 f"프롬프트: {_preview(t['prompt'], 300)}"]
+                 f"프롬프트:\n{t['prompt']}"]  # 전문 — 승인 판단 근거를 자르지 않는다 (§17-A)
+        if t.get("done_criteria"):
+            lines.append(f"완료 조건: {t['done_criteria']}")
         open_qs = self.db.open_questions(task_id)
         if open_qs:
             lines.append("열린 질문:")
@@ -532,23 +584,44 @@ class TelegramMessenger:
         self._log(f"푸시: task {task_id} BLOCKED({reason})")
 
     def _push_plan(self, plan_id: int, payload: dict) -> None:
-        """계획 제안 푸시: Task id를 반드시 노출한다 — /cancel <id> 개별 제외와
-        (장차) 오퍼레이터 AI의 참조 근거 (§14)."""
+        """계획 제안 푸시: 요약(Task id 노출 — /cancel·참조 근거, §14) + 전문 md
+        문서 첨부 (§17-A). 수정지시·질문은 이 메시지에 답장 (§17-B·C)."""
         goal = payload.get("goal") or ""
+        ids = payload.get("task_ids") or []
+        kids = [self.db.get_task(i) for i in ids] if ids else \
+            [t for t in self.db.plan_children(plan_id) if t["state"] == "PROPOSED"]
         lines = [f"📋 계획 제안 (플랜 Task {plan_id})"]
         if goal:
             lines.append(f"목표: {_preview(goal, 150)}")
-        for t in self.db.plan_children(plan_id):
+        for t in kids:
             crit = f" · 완료: {_preview(t['done_criteria'], 60)}" \
                 if t["done_criteria"] else ""
             lines.append(f"{t['plan_seq']}. (#{t['id']})"
                          f" {_preview(t['prompt'], 100)}{crit}")
-        lines.append(f"제외할 Task는 승인 전에 /cancel <id>."
-                     f" 승인하면 1번부터 순차 실행(머지 완료마다 다음 진행)")
+        lines.append("전문은 첨부 문서(또는 /show <id>). 제외는 승인 전 /cancel <id>."
+                     "\n이 메시지에 답장하면 수정지시·질문 — 플래너가 계획을 다듬는다")
         self.send("\n".join(lines),
                   buttons=[[{"text": "전체 승인 — 실행 시작",
                              "callback_data": f"pln:{plan_id}"}]])
-        self._log(f"푸시: plan {plan_id} 계획 제안")
+        try:
+            self.send_document(f"plan-{plan_id}.md",
+                               self._plan_doc(plan_id, goal, kids).encode(),
+                               caption=f"계획 전문 — 플랜 Task {plan_id}")
+        except (TelegramError, urllib.error.URLError, OSError) as e:
+            self._log(f"계획 문서 전송 실패 (요약은 전송됨): {e}")
+        self._log(f"푸시: plan {plan_id} 계획 제안 (+전문 문서)")
+
+    @staticmethod
+    def _plan_doc(plan_id: int, goal: str, kids: list[dict]) -> str:
+        lines = [f"# 계획 전문 — 플랜 Task {plan_id}", ""]
+        if goal:
+            lines += [f"**목표**: {goal}", ""]
+        for t in kids:
+            lines += [f"## {t['plan_seq']}. Task #{t['id']} [{t['provider']}]",
+                      "", t["prompt"], ""]
+            if t["done_criteria"]:
+                lines += [f"**완료 조건**: {t['done_criteria']}", ""]
+        return "\n".join(lines)
 
     def _push_verdict(self, task_id: int, head: str, payload: dict) -> None:
         verdict = payload.get("verdict")
