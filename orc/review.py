@@ -63,9 +63,13 @@ def run_review(cfg: Config, db: Db, task: dict, run_id: int | None) -> dict:
     task_id = task["id"]
     workspace = Path(task["workspace"])
     rcfg = cfg.reviewer
-    # Task별 리뷰어(계획이 명시, §14 확장) > 설정 기본값 > default_provider
-    provider = task.get("reviewer") or rcfg.get("provider") \
-        or cfg.default_provider
+    # Task별 리뷰어(계획이 명시, §14 확장) > 설정 기본값 > default_provider.
+    # 값은 'provider[:model]' 표기 (§19) — 불량이면 여기서 죽고 호출부(데몬)가
+    # 판정 불능 알림으로 강등한다 (리뷰 실패는 흐름을 막지 않는다)
+    from .models import parse_spec, resolve_model_id, spec_str
+    spec = task.get("reviewer") or rcfg.get("provider") or cfg.default_provider
+    provider, model_alias = parse_spec(str(spec), cfg.providers)
+    crew = spec_str(provider, model_alias)  # 기록·알림 노출용 표기
     branch = gitspace.branch_name(task_id)
     base = task.get("base_branch") or cfg.base_branch
 
@@ -87,6 +91,7 @@ def run_review(cfg: Config, db: Db, task: dict, run_id: int | None) -> dict:
         workspace=workspace, run_dir=review_dir, status_path=review_path,
         permission_mode=cfg.permission_mode,
         timeout_s=int(rcfg.get("timeout_s") or 300),
+        model=resolve_model_id(cfg.providers, provider, model_alias),
         session_id=str(uuid.uuid4()) if provider == "claude" else None,
     )
     # Envelope의 claim은 무시한다 — 리뷰 판정은 review.json만 본다
@@ -102,11 +107,11 @@ def run_review(cfg: Config, db: Db, task: dict, run_id: int | None) -> dict:
         issues = list(issues) + [f"리뷰어가 읽기 전용 계약을 위반해 원복함: {v}"
                                  for v in violations]
 
-    db.add_review(task_id, run_id, provider, verdict, summary, issues,
+    db.add_review(task_id, run_id, crew, verdict, summary, issues,
                   str(review_dir))
     db.add_notification(task_id, "REVIEW_VERDICT",
                         {"verdict": verdict, "summary": summary,
-                         "issues": issues, "provider": provider})
+                         "issues": issues, "provider": crew})
     return {"verdict": verdict, "summary": summary, "issues": issues}
 
 

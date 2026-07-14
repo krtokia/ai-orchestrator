@@ -167,7 +167,8 @@ class Daemon:
 
     def _run_one(self, task: dict) -> None:
         task_id = task["id"]
-        self._log(f"WORKING: task {task_id} 실행 (provider {task['provider']})")
+        from .models import task_spec
+        self._log(f"WORKING: task {task_id} 실행 ({task_spec(task)})")
         try:
             result = tasks.run(self.cfg, self.db, task_id)
         except tasks.TaskError as e:
@@ -319,4 +320,5 @@ def _is_agent_process(pid: int, provider: str) -> bool:
             cmdline = f.read().decode(errors="replace")
     except OSError:
         return False
-    return provider in cmdline or "claude" in cmdline or "codex" in cmdline
+    markers = (provider, "claude", "codex", "agy")  # agy = gemini(Antigravity) 바이너리
+    return any(m in cmdline for m in markers)

@@ -31,6 +31,7 @@ class TaskContext:
     status_path: Path
     permission_mode: str       # MVP: "bypass" 고정
     timeout_s: int
+    model: str | None = None   # 실제 --model 값 (프리셋 해석 완료분, §19). None=CLI 기본
     session_id: str | None = None  # Claude: 데몬 발급 UUID 선기록. Codex: None(스트림 회수)
     on_spawn: Callable[[int], None] | None = None  # spawn 직후 pid 선기록 (크래시 복구용)
     on_session: Callable[[str], None] | None = None  # 실행 중 세션 ID 발견 시 선기록 (Codex)

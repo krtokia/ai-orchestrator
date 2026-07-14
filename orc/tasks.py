@@ -64,9 +64,10 @@ class TaskError(Exception):
 
 
 def add(db: Db, prompt: str, workspace: Path, provider: str,
-        base_branch: str | None = None, kind: str = "work") -> int:
+        base_branch: str | None = None, kind: str = "work",
+        model: str | None = None) -> int:
     return db.add_task(prompt, str(workspace.resolve()), provider,
-                       base_branch=base_branch, kind=kind)
+                       base_branch=base_branch, kind=kind, model=model)
 
 
 def task_prompt(task: dict) -> str:
@@ -183,8 +184,11 @@ def _execute_with_continuity(cfg: Config, db: Db, task: dict, workspace: Path,
     base_prompt = task_prompt(task)
     extra = ""
     if task.get("kind") == "plan":
+        # 배분 2단 (§19): 모델 카탈로그 + 잔여 한도 스냅샷을 플래너에게 주입
+        from .models import catalog, usage_snapshot
         extra = PLAN_PROTOCOL.format(plan_path=plan_path(cfg, task_id),
-                                     providers=", ".join(cfg.providers))
+                                     catalog=catalog(cfg.providers),
+                                     usage=usage_snapshot(cfg, db))
 
     if answers:
         text = "\n".join(f"- {a['question_id'] or a['id']}: {a['question_text']}"
@@ -204,7 +208,8 @@ def _execute_with_continuity(cfg: Config, db: Db, task: dict, workspace: Path,
     if session and followup:
         result = execute_run(cfg, db, task["provider"], followup, workspace,
                              timeout_s=timeout_s, task_id=task_id,
-                             resume_session_id=session, protocol_extra=extra)
+                             resume_session_id=session, protocol_extra=extra,
+                             model=task.get("model"))
         session_lost = (result["run_state"] == "FAILED"
                         and result.get("agent_claim") == UNKNOWN)
         if not session_lost:
@@ -216,7 +221,7 @@ def _execute_with_continuity(cfg: Config, db: Db, task: dict, workspace: Path,
     prompt = followup or base_prompt
     result = execute_run(cfg, db, task["provider"], prompt, workspace,
                          timeout_s=timeout_s, task_id=task_id,
-                         protocol_extra=extra)
+                         protocol_extra=extra, model=task.get("model"))
     if answers:
         db.mark_delivered([a["id"] for a in answers])
     return result
@@ -239,7 +244,7 @@ def _decide_transition(cfg: Config, db: Db, task: dict,
         if claim == TASK_DONE:
             if task.get("kind") == "plan":
                 # 플랜 Task는 REVIEW 대신 plan.json 판정 → DONE(자식 등록) 또는 격리
-                plan, err = _parse_plan(plan_path(cfg, task_id), set(cfg.providers))
+                plan, err = _parse_plan(plan_path(cfg, task_id), cfg.providers)
                 if plan is None:
                     # 세션은 살아 있다 — unblock 시 같은 세션에서 파일만 다시 쓰게 한다
                     result["plan_error"] = err
@@ -267,8 +272,12 @@ def _decide_transition(cfg: Config, db: Db, task: dict,
     return {**base, "state": "BLOCKED", "block_reason": "SEMANTIC_FAILURE"}, []
 
 
-def _parse_plan(path: Path, providers: set) -> tuple[dict | None, str]:
-    """plan.json 하나만 파싱. 불량이면 (None, 사유) — 구제·잘라내기 금지 (§14)."""
+def _parse_plan(path: Path, providers_cfg: dict) -> tuple[dict | None, str]:
+    """plan.json 하나만 파싱. 불량이면 (None, 사유) — 구제·잘라내기 금지 (§14).
+
+    provider/reviewer는 'provider[:model]' 표기 (§19) — provider는 (이름, 별명)
+    으로 분해해 저장하고, reviewer는 표기 문자열 그대로 (사용 시점 파싱)."""
+    from .models import parse_spec, spec_str
     if not path.is_file():
         return None, "plan.json 없음"
     try:
@@ -284,16 +293,23 @@ def _parse_plan(path: Path, providers: set) -> tuple[dict | None, str]:
     for i, item in enumerate(items, 1):
         if not isinstance(item, dict) or not str(item.get("prompt") or "").strip():
             return None, f"tasks[{i}]에 prompt 없음"
-        provider = item.get("provider")
-        if provider is not None and provider not in providers:
-            return None, f"tasks[{i}] 모르는 provider: {provider}"
-        reviewer = item.get("reviewer")
-        if reviewer is not None and reviewer not in providers:
-            return None, f"tasks[{i}] 모르는 reviewer: {reviewer}"
+        provider = model = reviewer = None
+        if item.get("provider") is not None:
+            try:
+                provider, model = parse_spec(str(item["provider"]), providers_cfg)
+            except ValueError as e:
+                return None, f"tasks[{i}] provider — {e}"
+        if item.get("reviewer") is not None:
+            try:
+                reviewer = spec_str(*parse_spec(str(item["reviewer"]),
+                                                providers_cfg))
+            except ValueError as e:
+                return None, f"tasks[{i}] reviewer — {e}"
         criteria = str(item.get("done_criteria") or "").strip()
         parsed.append({"prompt": str(item["prompt"]).strip(),
                        "done_criteria": criteria or None,
-                       "provider": provider, "reviewer": reviewer})
+                       "provider": provider, "model": model,
+                       "reviewer": reviewer})
     return {"goal": str(data.get("goal", "")).strip(), "tasks": parsed}, ""
 
 
@@ -385,7 +401,8 @@ def start_replan(cfg: Config, db: Db, failed_task: dict) -> int | None:
     new_id = db.add_task(prompt, plan_task["workspace"], plan_task["provider"],
                          created_by="ORCHESTRATOR", kind="plan",
                          base_branch=plan_task["base_branch"],
-                         replan_of=plan_task["id"])
+                         replan_of=plan_task["id"],
+                         model=plan_task.get("model"))
     db.add_notification(new_id, "REPLAN_STARTED",
                         {"failed_task": failed_task["id"],
                          "plan_id": plan_task["id"]})

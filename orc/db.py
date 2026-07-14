@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     state TEXT NOT NULL,          -- PROPOSED|READY|RUNNING|REVIEW|BLOCKED|DONE|CANCELLED
     block_reason TEXT,
     base_branch TEXT,             -- NULL이면 설정 기본값 (git workspace일 때만 의미)
+    model TEXT,                   -- 모델 프리셋 별명 (NULL이면 provider 기본, §19)
     kind TEXT NOT NULL DEFAULT 'work',          -- work | plan (플랜 Task는 plan.json 산출, §14)
     plan_id INTEGER,              -- 이 Task를 만든 플랜 Task의 id (체인 소속)
     plan_seq INTEGER,             -- 체인 내 순서 (1부터, 선형 의존성)
@@ -118,6 +119,7 @@ MIGRATIONS = [
     ("tasks", "feedback", "ALTER TABLE tasks ADD COLUMN feedback TEXT"),
     ("tasks", "replan_of", "ALTER TABLE tasks ADD COLUMN replan_of INTEGER"),
     ("tasks", "reviewer", "ALTER TABLE tasks ADD COLUMN reviewer TEXT"),
+    ("tasks", "model", "ALTER TABLE tasks ADD COLUMN model TEXT"),
 ]
 
 
@@ -209,14 +211,15 @@ class Db:
     def add_task(self, prompt: str, workspace: str, provider: str,
                  state: str = "READY", created_by: str = "USER",
                  base_branch: str | None = None, kind: str = "work",
-                 replan_of: int | None = None) -> int:
+                 replan_of: int | None = None,
+                 model: str | None = None) -> int:
         now = _now()
         cur = self.conn.execute(
-            "INSERT INTO tasks (prompt, workspace, provider, state, created_by,"
-            " base_branch, kind, replan_of, created_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (prompt, workspace, provider, state, created_by, base_branch, kind,
-             replan_of, now, now),
+            "INSERT INTO tasks (prompt, workspace, provider, model, state,"
+            " created_by, base_branch, kind, replan_of, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (prompt, workspace, provider, model, state, created_by, base_branch,
+             kind, replan_of, now, now),
         )
         self.conn.commit()
         return cur.lastrowid
@@ -239,13 +242,18 @@ class Db:
             (now, plan_task["id"]))
         child_ids = []
         for seq, item in enumerate(items, 1):
+            # 모델은 provider와 짝으로 계승: 플래너가 provider를 명시했으면 그
+            # 명시의 model을(없으면 provider 기본), 아니면 플랜 Task의 배정을 (§19)
+            if item.get("provider"):
+                provider, model = item["provider"], item.get("model")
+            else:
+                provider, model = plan_task["provider"], plan_task.get("model")
             cur = self.conn.execute(
-                "INSERT INTO tasks (prompt, workspace, provider, reviewer,"
+                "INSERT INTO tasks (prompt, workspace, provider, model, reviewer,"
                 " state, created_by, base_branch, kind, plan_id, plan_seq,"
                 " done_criteria, created_at, updated_at)"
-                " VALUES (?, ?, ?, ?, 'PROPOSED', 'PLANNER', ?, 'work', ?, ?, ?, ?, ?)",
-                (item["prompt"], plan_task["workspace"],
-                 item.get("provider") or plan_task["provider"],
+                " VALUES (?, ?, ?, ?, ?, 'PROPOSED', 'PLANNER', ?, 'work', ?, ?, ?, ?, ?)",
+                (item["prompt"], plan_task["workspace"], provider, model,
                  item.get("reviewer"),
                  plan_task["base_branch"], plan_task["id"], seq,
                  item.get("done_criteria") or None, now, now))

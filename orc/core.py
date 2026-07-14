@@ -68,11 +68,25 @@ Rules:
   only after task N is merged. Split so each task is independently mergeable.
 - Each "prompt" must be self-contained: the implementer AI sees ONLY that text
   plus the repository — not this conversation. Include every decision made here.
-- "provider" is the implementer agent, "reviewer" reviews its diff. Each is null
-  (orchestrator default) or one of: {providers}. Assign per task based on each
-  model's strengths and the task's nature. Whenever more than one provider is
-  available, prefer a reviewer DIFFERENT from the provider — cross-review by a
-  different model catches blind spots that self-review misses.
+- "provider" is the implementer agent, "reviewer" reviews its diff. Each is
+  null (orchestrator default), a provider name, or "provider:model" — choose
+  ONLY from this catalog:
+{catalog}
+- Remaining subscription quota (assignment hint, may be stale or missing —
+  if missing, assign by trait alone):
+  {usage}
+- Assign per task: match the task's difficulty to each model's trait and cost
+  (do not spend a high-cost model on a trivial task), and prefer models with
+  quota headroom — avoid ones marked (경고) or near their limit.
+- Model-choice policy: if the user's goal text pinned a specific model, respect
+  it exactly. If it named only a provider, keep that provider but pick the tier
+  by each task's difficulty. Each provider's default is only a no-judgment
+  fallback, not absolute — move up/down a tier within a provider as the task's
+  simplicity or complexity warrants.
+- For the reviewer, prefer a DIFFERENT provider than the implementer —
+  same-vendor models share training and blind spots. If only one provider is
+  available, use at least a different model; the same model only as a last
+  resort (self-review misses its own mistakes).
 Write the plan file BEFORE the status file. Then report TASK_DONE as instructed
 by the ORCHESTRATOR PROTOCOL (summary = one-line plan overview).
 
@@ -99,8 +113,14 @@ def execute_run(cfg: Config, db: Db, provider: str, task_prompt: str,
                 workspace: Path, timeout_s: int | None = None,
                 task_id: int | None = None,
                 resume_session_id: str | None = None,
-                protocol_extra: str = "") -> dict:
-    """Run 하나를 실행한다. resume_session_id가 있으면 기존 세션을 이어간다."""
+                protocol_extra: str = "",
+                model: str | None = None) -> dict:
+    """Run 하나를 실행한다. resume_session_id가 있으면 기존 세션을 이어간다.
+
+    model은 프리셋 별명 (§19) — 여기서 실제 --model 값으로 해석해 어댑터에
+    넘긴다. None이면 provider의 default_model, 그것도 없으면 CLI 기본."""
+    from .models import resolve_model_id
+    model_id = resolve_model_id(cfg.providers, provider, model)
     adapter = make_adapter(provider, cfg.providers.get(provider, {}))
     caps = adapter.capabilities()
 
@@ -130,6 +150,7 @@ def execute_run(cfg: Config, db: Db, provider: str, task_prompt: str,
         workspace=workspace, run_dir=run_dir, status_path=status_path,
         permission_mode=cfg.permission_mode,
         timeout_s=timeout_s or cfg.timeout_s,
+        model=model_id,
         session_id=session_id,
         on_spawn=lambda pid: db.record_pid(run_id, pid),
         on_session=lambda sid: db.set_run_session(run_id, sid),

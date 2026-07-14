@@ -52,3 +52,7 @@ plan ws goal:
 # Task 투입: just add <워크스페이스경로> "프롬프트"
 add ws prompt:
     python3 -m orc task add "{{prompt}}" --workspace "{{ws}}"
+
+# 사용 가능 전체 모델 조회 (공급자 API) vs orc.json 등록 프리셋 — 프리셋 등록 참고용
+models:
+    python3 -m orc models

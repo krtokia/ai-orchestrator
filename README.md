@@ -1,6 +1,6 @@
 # ai-orchestrator
 
-CLI AI 에이전트(Claude Code, Codex CLI, …)를 오케스트레이션하는 데몬. 설계는 [docs/design_snapshot_v0_1.md](docs/design_snapshot_v0_1.md)(현재 v0.5), 판단 기준은 [docs/principles-v0_1.md](docs/principles-v0_1.md).
+CLI AI 에이전트(Claude Code, Codex CLI, …)를 오케스트레이션하는 데몬. 설계는 [docs/design_snapshot_v0_1.md](docs/design_snapshot_v0_1.md)(현재 v0.8, §19 v0.9 초안), 판단 기준은 [docs/principles-v0_1.md](docs/principles-v0_1.md).
 
 ## 현재 상태: MVP-1 (데몬 + Task 큐 + 단일 Run 수직 슬라이스)
 
@@ -56,7 +56,7 @@ git workspace면 **브랜치 주차 규칙**이 자동 적용된다: spawn 전 `
 
 MVP 단순화: 직접 추가한 Task는 곧바로 READY(PROPOSED는 플래너 산출 Task 전용), SEMANTIC 실패는 오퍼레이터 AI 대신 BLOCKED로 사용자 대기.
 
-**Telegram 어댑터**: REVIEW/BLOCKED 전이가 DB 아웃박스(`notifications`)에 남고, 어댑터가 드레인해 푸시한다(어댑터가 꺼져 있어도 유실 없음, REVIEW·SEMANTIC 실패 푸시에 에이전트 보고 summary 포함). NEEDS_INPUT 질문은 선택지 버튼(단일 선택 — 프로토콜에 명시, 복수 선택은 자유 답변/질문 분할 유도)으로 — 탭하면 `task answer`와 동일 경로로 READY 복귀, 데몬이 같은 세션 resume. 자유 답변은 **질문 메시지에 답장**하면 등록된다(본문의 `/answer <task> <qid>` 표기가 파싱 앵커, 자유 답변 질문은 force_reply로 답장 모드 자동 오픈). `/answer` 명령은 폴백으로 유지. 원격 명령: `/add <워크스페이스별명> [provider] <프롬프트>`(Task 투입), `/plan <별명> [provider] <목표+컨텍스트>`(플랜 Task — 줄바꿈 보존), `/approve <플랜id>`(계획 승인), `/auto [on|off]`(자동 완료 토글), `/usage`(구독 한도 % — provider별 조회 스크립트 `usage.d/<이름>.sh` 모음집, 깨지면 그 파일만 고치면 되고 새 provider는 파일 추가로 붙는다. 현재 claude 구현·codex 자리만), `/op [이름]`(오퍼레이터 교체), `/newop`(오퍼레이터 리셋 — 기록은 보존), `/newws`(워크스페이스 생성+등록, 위치는 `workspace_root`), `/ws` `/list` `/show` `/answer` `/complete` `/unblock` `/cancel`. 보안은 chat ID 화이트리스트(`orc.json` `telegram.chat_ids`, 밖은 무응답+로그). 의존성 0(stdlib urllib로 Bot API 직접 호출). 손테스트: [docs/manual-test-telegram.md](docs/manual-test-telegram.md)
+**Telegram 어댑터**: REVIEW/BLOCKED 전이가 DB 아웃박스(`notifications`)에 남고, 어댑터가 드레인해 푸시한다(어댑터가 꺼져 있어도 유실 없음, REVIEW·SEMANTIC 실패 푸시에 에이전트 보고 summary 포함). NEEDS_INPUT 질문은 선택지 버튼(단일 선택 — 프로토콜에 명시, 복수 선택은 자유 답변/질문 분할 유도)으로 — 탭하면 `task answer`와 동일 경로로 READY 복귀, 데몬이 같은 세션 resume. 자유 답변은 **질문 메시지에 답장**하면 등록된다(본문의 `/answer <task> <qid>` 표기가 파싱 앵커, 자유 답변 질문은 force_reply로 답장 모드 자동 오픈). `/answer` 명령은 폴백으로 유지. 원격 명령: `/add <워크스페이스별명> [provider] <프롬프트>`(Task 투입), `/plan <별명> [provider] <목표+컨텍스트>`(플랜 Task — 줄바꿈 보존), `/approve <플랜id>`(계획 승인), `/auto [on|off]`(자동 완료 토글), `/usage`(구독 한도 % — provider별 조회 스크립트 `usage.d/<이름>.sh` 모음집, 깨지면 그 파일만 고치면 되고 새 provider는 파일 추가로 붙는다), `/models`(쓸 수 있는 모델 vs 등록 프리셋 — `models.d/` 모음집, §19), `/op [이름[:모델]]`(오퍼레이터 교체), `/newop`(오퍼레이터 리셋 — 기록은 보존), `/newws`(워크스페이스 생성+등록, 위치는 `workspace_root`), `/ws` `/list` `/show` `/answer` `/complete` `/unblock` `/cancel`. 보안은 chat ID 화이트리스트(`orc.json` `telegram.chat_ids`, 밖은 무응답+로그). 의존성 0(stdlib urllib로 Bot API 직접 호출). 손테스트: [docs/manual-test-telegram.md](docs/manual-test-telegram.md)
 
 **완료 = 머지**: `task complete`(텔레그램 완료 버튼 포함)는 REVIEW 승인 시 task 브랜치를 base로 **클린 머지**한다(`[orc-merge]` 커밋). 충돌·더티 트리·같은 워크스페이스 RUNNING이면 머지하지 않고 REVIEW 유지 + 오류 반환 — 수동 수습 후 다시 complete하면 이미 머지된 브랜치는 건너뛴다 (판단은 사람, 결정적 git만 데몬 — P-001).
 
@@ -96,14 +96,17 @@ MVP 단순화: 직접 추가한 Task는 곧바로 READY(PROPOSED는 플래너 �
 
 **v0.8 오퍼레이터 구현** (2026-07-14, §18 승인→구현): 오프라인 e2e — 잡담(액션 0)/상태 질문(실행 현황 주입, resume 세션)/작업 지시(Task 자동 투입)/취소 대행(확인 버튼 확정 후에만)/[아니오] 무시/30턴 세션 회전(새 세션+이력 재주입)/불량 operator.json 격리/무변경 Task 리뷰 스킵 통과. §17 회귀 통과.
 
+**gemini provider 추가** (2026-07-14, [스파이크 판정](docs/spike-verdict.md)→구현): 사용자가 설치한 **Antigravity CLI**(`agy`, 표준 `@google/gemini-cli`와 다른 구글 에이전트 IDE의 CLI — 멀티모델 게이트웨이) 어댑터([orc/adapters/antigravity.py](orc/adapters/antigravity.py)). claude/codex와 다른 두 결: **워크스페이스는 `--add-dir` 필수**(cwd만으론 환각), **세션 ID는 전용 로그의 `Created conversation`을 파싱해 회수**(claude식 주입 불가 — codex의 stdout 스캔에 대응하는 파일판). resume은 `--conversation <ID>`로 cwd 무관. usage/models는 비공식 cloudcode-pa API(`loadCodeAssist`로 project 동적 획득 → `fetchAvailableModels`의 quotaInfo). 실 `agy` e2e 통과 — run(봉투·세션 회수·`--add-dir` 쓰기)+resume(문맥 회수). §19 프리셋에 편입(flash/flash-hi/pro, 기본 flash). 손테스트: [docs/manual-test-models.md](docs/manual-test-models.md)
+
+**v0.9 모델 단위 배분 구현** (2026-07-14, [설계 §19](docs/design_snapshot_v0_1.md) 확정→구현): 설정 프리셋(orc.json에 claude 4종 등록) → `provider[:model]` 표기 통일(/add·/plan·/op·plan.json·reviewer 설정·CLI --provider) → 배분 3단 + 플래너·오퍼레이터에 카탈로그·**잔여 한도 스냅샷**(TTL 10분 캐시, 실패 시 이전 스냅샷/정보 없음 — 힌트이지 전제가 아님) 주입 → `/models` 목록 조회(models.d/ 모음집, `orc models` 동형). 오프라인 e2e 40건 통과(표기 파싱·`--model` 전달·plan.json 확장·격리·스냅샷 캐시/폴백·텔레그램·오퍼레이터 스폰), `/models`·스냅샷은 실 API 검증. **실 에이전트+실봇 손테스트 미실시**: [docs/manual-test-models.md](docs/manual-test-models.md)
+
 다음 작업 (우선순위 순):
 
-1. **모델 단위 배분 (v0.9 후보 — 설계 §19 초안부터, 2026-07-14 사용자 지시)**: 지금은 provider(claude/codex) 단위 배분뿐인데 한도는 모델 단위(`/usage`의 "주간 Fable" 등)로 걸린다. 설정에 모델 프리셋(이름·성격·비용 급) 등록 → Task/plan.json에 model 필드 → 배분 3단(사용자 명시 `claude:sonnet` > 플래너·오퍼레이터가 Task 성격+**모델별 잔여 한도** 보고 배정 > 기본값) → `/op`도 모델 지정 확장. 어댑터는 이미 `--model` 지원(설정 전역값만 씀) — 배관은 있고 배분 정책이 없는 상태
-2. **실봇 손테스트** — 오퍼레이터 자유 대화 + 플래너 체인 + 자동 완료 + v0.7 + 계획 검토 ([manual-test-planner.md](docs/manual-test-planner.md))
-3. Task 완료 조건(필수 산출물) 검증 (설계 §11 미결 0번)
-4. §6 워크스페이스별 지식 저장소 — 오퍼레이터가 프로젝트 맥락을 얻는 다음 단계 (북극성 §15)
+1. **실봇 손테스트** — v0.9 모델 배분 + gemini provider([manual-test-models.md](docs/manual-test-models.md)) + 오퍼레이터 자유 대화 + 플래너 체인 + 자동 완료 + v0.7 + 계획 검토 ([manual-test-planner.md](docs/manual-test-planner.md))
+2. Task 완료 조건(필수 산출물) 검증 (설계 §11 미결 0번)
+3. §6 워크스페이스별 지식 저장소 — 오퍼레이터가 프로젝트 맥락을 얻는 다음 단계 (북극성 §15)
 
-자잘한 백로그: Run별 토큰 사용량 귀속(`/usage`는 한도만 — stdout 로그에 토큰 데이터 이미 있음, 파싱만 하면 됨) / `/delws` 워크스페이스 별명 삭제(지금은 orc.json 직접 수정) / 계획 전문 로컬 웹 뷰(§17 백로그 — md 문서 첨부로 대체 중) / DAG·병렬 실행, 멀티유저, 권한 세분화(§11·§18 범위 제외 — 의도적 후순위).
+자잘한 백로그: Run별 토큰 사용량 귀속(`/usage`는 한도만 — stdout 로그에 토큰 데이터 이미 있음, 파싱만 하면 됨) / `/delws` 워크스페이스 별명 삭제(지금은 orc.json 직접 수정) / 계획 전문 로컬 웹 뷰(§17 백로그 — md 문서 첨부로 대체 중) / codex 추론 강도(model_reasoning_effort) 프리셋 축(§19 백로그) / DAG·병렬 실행, 멀티유저, 권한 세분화(§11·§18 범위 제외 — 의도적 후순위).
 
 장기 방향(북극성): 자유 텍스트 → 상주 오퍼레이터 AI 라우팅 + 워크스페이스별 지식 저장소 — [design_snapshot_v0_1.md §15](docs/design_snapshot_v0_1.md), §6 데이터 이원화. 설계 결정 시 §15와 충돌하는지 확인.
 
@@ -115,8 +118,10 @@ MVP 단순화: 직접 추가한 Task는 곧바로 READY(PROPOSED는 플래너 �
 - `orc/tasks.py` — Task 상태 전이 엔진: 쓰기 슬롯, 큐 정책(복귀 우선), 재시도 상한, 세션 연속성(답변·중단 재개는 resume, 세션 소실 시 새 Run 폴백)
 - `orc/gitspace.py` — 브랜치·주차 규칙 (결정적 git 명령만, 에이전트에게 브랜치 지시 안 함)
 - `orc/core.py` — Run 오케스트레이션: 프롬프트에 상태 파일 프로토콜 주입, UNKNOWN 재요청, run_state 판정
-- `orc/adapters/` — 공급자 어댑터 (`base.py`에 spawn 불변식: setsid, 트리 kill, stdin 차단, 권한 모드 강제)
+- `orc/adapters/` — 공급자 어댑터 (`base.py`에 spawn 불변식: setsid, 트리 kill, stdin 차단, 권한 모드 강제). claude/codex/gemini(Antigravity `agy`) 구현
 - `orc/operator.py` — 오퍼레이터 (자유 텍스트 분기: 상태 주입, 상주 세션+회전, operator.json 계약)
+- `orc/models.py` — 모델 단위 배분 (§19): provider[:model] 표기, 프리셋 해석, 카탈로그·한도 스냅샷, 모델 목록(/models=등록 프리셋, `just models`=공급자 전체)
+- `models.d/` — provider별 모델 목록 조회 스크립트 (usage.d와 같은 모음집 패턴)
 - `orc/messengers/` — 메신저 어댑터 (아웃박스 소비 + 입력→Task 명령 매핑 계약. 현재 `telegram.py`, Slack/자체 앱은 같은 계약의 구현체로 추가)
 - `orc/envelope.py` — 봉투 계약과 상태 파일 파싱 (stdout 구제 금지)
 - `orc/db.py` — SQLite 운영 장부

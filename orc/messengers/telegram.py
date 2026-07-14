@@ -21,7 +21,7 @@ import urllib.request
 from datetime import datetime
 from pathlib import Path
 
-from .. import gitspace, tasks
+from .. import gitspace, models, tasks
 from ..config import Config
 from ..db import Db
 
@@ -37,11 +37,12 @@ HELP = """명령어 없이 **그냥 말하면 오퍼레이터 AI**가 알아서 
 "지금 뭐 해?" 같은 질문도 됨. 교체: /op <이름> / 초기화: /newop
 
 orc 원격 명령 (판단 없이 즉시 실행되는 직통 경로):
-/add <워크스페이스> [claude|codex] <프롬프트> — Task 투입
-/plan <워크스페이스> [claude|codex] <목표+컨텍스트> — 플랜 Task 투입
+/add <워크스페이스> [provider[:모델]] <프롬프트> — Task 투입 (예: claude:sonnet)
+/plan <워크스페이스> [provider[:모델]] <목표+컨텍스트> — 플랜 Task 투입
   (인터뷰 → 계획 제안 → 승인. 이미 정한 것도 함께 적으면 다시 묻지 않는다)
 /approve <플랜id> — 계획 전체 승인 (1번 Task부터 순차 실행)
   계획이 맘에 안 들면 제안 메시지에 **답장**으로 수정지시·질문 (승인 전, 횟수 무제한)
+/models — 오케스트레이터 등록 모델 (프리셋 — 모델 지정 표기의 근거). 전체 목록은 `just models`
 /ws — 등록된 워크스페이스 목록
 /newws <이름> — 새 워크스페이스 생성(git init) + 등록
 /list [STATE] — Task 목록 (예: /list BLOCKED)
@@ -72,8 +73,9 @@ BOT_COMMANDS = [
     ("release", "RUNNING 잔류 복구: /release <id>"),
     ("ws", "워크스페이스 목록"),
     ("newws", "워크스페이스 생성: /newws <이름>"),
-    ("usage", "claude 구독 사용량 (세션/주간 한도 %)"),
-    ("op", "오퍼레이터 확인/교체: /op [claude|codex]"),
+    ("usage", "구독 사용량 (세션/주간 한도 %)"),
+    ("models", "오케스트레이터 등록 모델 (프리셋)"),
+    ("op", "오퍼레이터 확인/교체: /op [provider[:모델]]"),
     ("newop", "오퍼레이터 초기화 (세션·대화 이력 리셋)"),
     ("help", "전체 명령 설명"),
 ]
@@ -354,14 +356,18 @@ class TelegramMessenger:
                 prompt = str(a.get("prompt") or "").strip()
                 if not prompt:
                     return "⚠️ 액션 무시 — prompt 없음"
-                provider = a.get("provider") or self.cfg.default_provider
-                if provider not in self.cfg.providers:
-                    return f"⚠️ 액션 무시 — 모르는 provider '{provider}'"
+                try:
+                    provider, model = models.parse_spec(
+                        str(a.get("provider") or self.cfg.default_provider),
+                        self.cfg.providers)
+                except ValueError as e:
+                    return f"⚠️ 액션 무시 — {e}"
                 kind = "plan" if a["type"] == "add_plan" else "work"
                 task_id = tasks.add(self.db, prompt, workspace, provider,
-                                    kind=kind)
+                                    kind=kind, model=model)
                 label = "플랜" if kind == "plan" else "Task"
-                return f"→ {label} {task_id} 투입 [{provider}] ({name})"
+                return (f"→ {label} {task_id} 투입"
+                        f" [{models.spec_str(provider, model)}] ({name})")
             if a["type"] == "answer":
                 t = tasks.answer(self.db, int(a.get("task_id") or 0),
                                  str(a.get("question_id") or ""),
@@ -437,6 +443,8 @@ class TelegramMessenger:
             if cmd == "/usage":
                 from ..usage import usage_report
                 return usage_report(self.cfg)
+            if cmd == "/models":
+                return models.presets_report(self.cfg)
             if cmd == "/approve" and len(args) == 1:
                 t = tasks.approve_plan(self.db, int(args[0]))
                 return (f"계획 승인 — Task {t['id']}(1번) READY,"
@@ -462,22 +470,26 @@ class TelegramMessenger:
         return "알 수 없는 명령 또는 인자 부족. /help 참고"
 
     def _cmd_op(self, arg: str | None) -> str:
-        """오퍼레이터 교체 (§18). 세션은 폐기하되 대화 이력(DB)은 유지 —
-        새 모델이 이력 재주입으로 대화를 이어받는다."""
+        """오퍼레이터 교체 (§18, 표기는 provider[:모델] — §19). 세션은 폐기하되
+        대화 이력(DB)은 유지 — 새 모델이 이력 재주입으로 대화를 이어받는다."""
         cur = (self.db.get_setting("operator_provider")
                or self.cfg.operator.get("provider") or self.cfg.default_provider)
         avail = ", ".join(sorted(self.cfg.providers))
         if arg is None:
-            return (f"오퍼레이터: {cur}\n사용 가능: {avail}\n"
-                    f"교체: /op <이름> — 세션은 새로 시작, 대화 기억은 이어받는다")
-        if arg not in self.cfg.providers:
-            return f"모르는 provider '{arg}'. 사용 가능: {avail}"
-        if arg == cur:
-            return f"이미 {arg}가 오퍼레이터다"
-        self.db.set_setting("operator_provider", arg)
+            return (f"오퍼레이터: {cur}\n사용 가능: {avail} (모델 지정은"
+                    f" provider:프리셋 — 목록은 /models)\n"
+                    f"교체: /op <이름[:모델]> — 세션은 새로 시작, 대화 기억은"
+                    f" 이어받는다")
+        try:
+            spec = models.spec_str(*models.parse_spec(arg, self.cfg.providers))
+        except ValueError as e:
+            return f"{e}\n프리셋 목록은 /models"
+        if spec == cur:
+            return f"이미 {spec}가 오퍼레이터다"
+        self.db.set_setting("operator_provider", spec)
         self.db.set_setting("operator_session_id", "")  # 세션 폐기 (이력은 유지)
-        return (f"오퍼레이터 교체: {cur} → {arg}\n"
-                f"다음 메시지부터 {arg}가 대화 이력을 이어받아 응답한다")
+        return (f"오퍼레이터 교체: {cur} → {spec}\n"
+                f"다음 메시지부터 {spec}가 대화 이력을 이어받아 응답한다")
 
     def _cmd_auto(self, arg: str | None) -> str:
         if arg in ("on", "off"):
@@ -515,26 +527,35 @@ class TelegramMessenger:
         """/add·/plan 공용. 프롬프트는 원문 그대로 보존한다 (줄바꿈 포함 —
         /plan의 목표+컨텍스트는 임의 길이 자유 텍스트, §14)."""
         cmd = "/plan" if kind == "plan" else "/add"
-        usage = f"{cmd} <워크스페이스> [claude|codex] <내용>"
+        usage = f"{cmd} <워크스페이스> [provider[:모델]] <내용>"
         parts = text.split(None, 2)  # [명령, 워크스페이스, 나머지 원문]
         if len(parts) < 3:
             return f"내용이 비어 있다. {usage}"
         name, rest = parts[1], parts[2]
         if name not in self.workspaces:
             return f"모르는 워크스페이스 '{name}'. 목록은 /ws"
-        provider = self.cfg.default_provider
+        provider, model = self.cfg.default_provider, None
         head = rest.split(None, 1)
-        if head[0].lower() in self.cfg.providers:
+        try:
+            provider, model = models.parse_spec(head[0], self.cfg.providers)
             if len(head) < 2:
                 return f"내용이 비어 있다. {usage}"
-            provider, rest = head[0].lower(), head[1]
+            rest = head[1]
+        except ValueError as e:
+            # 첫 단어가 provider 표기가 아니면 내용의 일부다. 단, 아는 provider에
+            # 모르는 프리셋을 붙인 오타(claude:sonet)는 삼키지 않고 알린다 (§19)
+            base = head[0].split(":")[0].lower()
+            if ":" in head[0] and base in self.cfg.providers:
+                return f"오류: {e}\n프리셋 목록은 /models"
         workspace = Path(self.workspaces[name])
         if not workspace.is_dir():
             return f"워크스페이스 경로가 없다: {workspace}"
-        task_id = tasks.add(self.db, rest, workspace, provider, kind=kind)
+        task_id = tasks.add(self.db, rest, workspace, provider, kind=kind,
+                            model=model)
         note = ("\n플래너가 요구사항을 인터뷰한 뒤 계획을 제안한다"
                 if kind == "plan" else "")
-        return f"Task {task_id} READY [{provider}] → {name}\n데몬이 곧 집어간다{note}"
+        return (f"Task {task_id} READY [{models.spec_str(provider, model)}]"
+                f" → {name}\n데몬이 곧 집어간다{note}")
 
     def _persist_workspace(self, name: str, path: str) -> bool:
         """새 별명을 orc.json에 기록해 재시작 후에도 유지한다."""
@@ -558,7 +579,7 @@ class TelegramMessenger:
                  + (f"({t['block_reason']})" if t["block_reason"] else "")
                  + ("📋" if t["kind"] == "plan" else "")
                  + (f" p{t['plan_id']}·{t['plan_seq']}" if t["plan_id"] else "")
-                 + f" [{t['provider']}] {_preview(t['prompt'], 40)}"
+                 + f" [{models.task_spec(t)}] {_preview(t['prompt'], 40)}"
                  for t in rows]
         return "\n".join(lines)
 
@@ -571,7 +592,7 @@ class TelegramMessenger:
         open_qs = self.db.open_questions(task_id)
         head = (f"#{t['id']} {t['state']}"
                 + (f"({t['block_reason']})" if t["block_reason"] else "")
-                + f" [{t['provider']}] {_preview(t['prompt'], 60)}")
+                + f" [{models.task_spec(t)}] {_preview(t['prompt'], 60)}")
         hint = (f"\n열린 질문 {len(open_qs)}개 — 질문 메시지에 답장하거나"
                 f" /answer {task_id} <질문id> <내용>") if open_qs else ""
         doc = self._task_doc(t, open_qs)
@@ -586,7 +607,7 @@ class TelegramMessenger:
     def _task_doc(self, t: dict, open_qs: list[dict]) -> str:
         lines = [f"# Task #{t['id']} — {t['state']}"
                  + (f" ({t['block_reason']})" if t["block_reason"] else ""), ""]
-        meta = [f"- 작업자: {t['provider']}"
+        meta = [f"- 작업자: {models.task_spec(t)}"
                 + (f" / 리뷰어: {t['reviewer']}" if t.get("reviewer") else ""),
                 f"- 워크스페이스: {t['workspace']}",
                 f"- 재시도: transient {t['transient_retries']}"
@@ -781,8 +802,8 @@ class TelegramMessenger:
         for t in kids:
             crit = f" · 완료: {_preview(t['done_criteria'], 60)}" \
                 if t["done_criteria"] else ""
-            crew = t["provider"] + (f"→{t['reviewer']}" if t.get("reviewer")
-                                    else "")
+            crew = models.task_spec(t) + (f"→{t['reviewer']}"
+                                          if t.get("reviewer") else "")
             lines.append(f"{t['plan_seq']}. (#{t['id']}) [{crew}]"
                          f" {_preview(t['prompt'], 100)}{crit}")
         lines.append("전문은 첨부 문서(또는 /show <id>). 제외는 승인 전 /cancel <id>."
@@ -804,7 +825,7 @@ class TelegramMessenger:
         if goal:
             lines += [f"**목표**: {goal}", ""]
         for t in kids:
-            crew = f"작업 {t['provider']}"
+            crew = f"작업 {models.task_spec(t)}"
             if t.get("reviewer"):
                 crew += f" / 리뷰 {t['reviewer']}"
             lines += [f"## {t['plan_seq']}. Task #{t['id']} [{crew}]",

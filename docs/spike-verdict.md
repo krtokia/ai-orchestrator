@@ -175,8 +175,39 @@
 
 ## 초기 Capability 매트릭스 초안 (판정표 → 어댑터 선언)
 
-| capability | Claude Code | Codex CLI |
-|---|---|---|
-| resume | true (제약: 동일 cwd) | true |
-| usage | false | true (제약: 비공식 rollout 파일 파싱) |
-| health_check | 미검증(스파이크 범위 외) | 미검증 (`codex login status`는 존재 확인) |
+| capability | Claude Code | Codex CLI | Antigravity (agy) |
+|---|---|---|---|
+| resume | true (제약: 동일 cwd) | true | true (명시 ID, cwd 무관) |
+| usage | false | true (제약: 비공식 rollout 파일 파싱) | true (비공식 cloudcode-pa API) |
+| health_check | 미검증(스파이크 범위 외) | 미검증 (`codex login status`는 존재 확인) | 미검증 |
+
+---
+
+## 추가 판정 — Antigravity CLI (`agy`), gemini provider (2026-07-14)
+
+> 사용자가 구글 공식 안내대로 설치한 것은 표준 `@google/gemini-cli`(Node)가 아니라
+> **Antigravity CLI** — 구글 에이전트 IDE의 CLI 팔, 실 바이너리 `~/.local/bin/agy`
+> (173MB Go). 멀티모델 게이트웨이(Gemini 3.5 Flash·3.1 Pro + Claude·GPT-OSS까지).
+> 스파이크는 실 계정 대화 소비로 라이브 수행(별도 `spike/logs` 없음, 이 절이 근거).
+
+- **S1 무인 실행: SUPPORTED.** `agy -p "<prompt>" --model="<displayName>"
+  --dangerously-skip-permissions --add-dir <ws>` → 평문 stdout, exit 0.
+- **워크스페이스 = `--add-dir` 필수 (claude/codex와 다른 점).** cwd만으론 파일 쓰기
+  안 됨 — 없으면 에이전트가 "만들었다"고 **환각**까지 한다(관측). `--add-dir <ws>`
+  주면 cwd에 정상 생성. 어댑터가 workspace를 이 플래그로 넘긴다.
+- **S2 상태 파일: SUPPORTED.** 절대경로 status.json 지시 → 유효 JSON `TASK_DONE`
+  산출. 봉투 계약 동형.
+- **S3 resume: SUPPORTED (claude보다 우수).** `--conversation <ID>`로 명시 ID 재개,
+  **cwd 무관**하게 문맥 회수 확인(ZEBRA42). 단 **claude식 ID 주입은 불가** —
+  `--conversation`에 새 UUID를 줘도 무시하고 임의 ID로 생성.
+- **세션 ID 회수 = 전용 로그 파싱 (codex의 stdout 스캔에 대응, 파일만 다름).**
+  `--log-file <run_dir>/agy.log`로 spawn별 격리 → 로그의
+  `Created conversation <UUID>` 한 줄을 파싱(결정적, 전역 대화 디렉터리 경합 회피).
+  실행 중 워처로 선기록(크래시 복구 대비).
+- **usage/models: 비공식 cloudcode-pa API.** `loadCodeAssist`로 project id 동적
+  획득 → `fetchAvailableModels`가 모델별 `quotaInfo.remainingFraction`·displayName
+  반환. 쿼터는 두 버킷(Gemini 공용 / Claude·GPT-OSS). 토큰:
+  `~/.gemini/antigravity-cli/antigravity-oauth-token`의 `.token.access_token`.
+- **알려진 제약**: `--model` 값은 API 키가 아니라 **표시명**("Gemini 3.5 Flash (Low)").
+  프리셋 id에 표시명을 담는다. 게이트웨이라 Claude/GPT-OSS도 뽑히지만 gemini
+  provider 프리셋은 Gemini 계열만 등록(교차 노출 혼란 회피).

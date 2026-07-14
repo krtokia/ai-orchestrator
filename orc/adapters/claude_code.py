@@ -23,8 +23,8 @@ class ClaudeCodeAdapter(AgentAdapter):
     def _base_cmd(self, ctx: TaskContext) -> list[str]:
         cmd = [self.cfg.get("bin", "claude"), "-p", "--output-format", "json"]
         cmd += PERMISSION_FLAGS[ctx.permission_mode]  # 미명시 spawn 금지: KeyError로 즉사
-        if self.cfg.get("model"):
-            cmd += ["--model", self.cfg["model"]]
+        if ctx.model:  # 프리셋 해석은 호출부(execute_run 등) — 어댑터는 값만 (§19)
+            cmd += ["--model", ctx.model]
         return cmd
 
     def run(self, ctx: TaskContext) -> Envelope:

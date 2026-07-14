@@ -1,3 +1,4 @@
+from .antigravity import AntigravityAdapter
 from .base import AgentAdapter, TaskContext
 from .claude_code import ClaudeCodeAdapter
 from .codex_cli import CodexCliAdapter
@@ -5,6 +6,7 @@ from .codex_cli import CodexCliAdapter
 ADAPTERS: dict[str, type[AgentAdapter]] = {
     "claude": ClaudeCodeAdapter,
     "codex": CodexCliAdapter,
+    "gemini": AntigravityAdapter,
 }
 
 

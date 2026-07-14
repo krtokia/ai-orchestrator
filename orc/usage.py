@@ -21,35 +21,51 @@ from .config import Config
 SCRIPT_TIMEOUT_S = 20
 
 
-def usage_report(cfg: Config) -> str:
+def collect_usage(cfg: Config) -> list[tuple[str, dict | None, str | None]]:
+    """usage.d/*.sh 실행 → (provider명, 데이터, 오류) 목록.
+
+    /usage 렌더링과 잔여 한도 스냅샷(§19 models.usage_snapshot)이 공유한다."""
     usage_dir = (cfg.db_path.parent.parent / "usage.d")
     if cfg.source:
         usage_dir = cfg.source.parent / "usage.d"
     scripts = sorted(usage_dir.glob("*.sh")) if usage_dir.is_dir() else []
-    if not scripts:
-        return f"usage.d/ 에 조회 스크립트가 없다 ({usage_dir})"
-    sections = [_run_script(s) for s in scripts]
+    out = []
+    for script in scripts:
+        name = script.stem
+        try:
+            p = subprocess.run(["bash", str(script)], capture_output=True,
+                               text=True, timeout=SCRIPT_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            out.append((name, None, f"조회 시간 초과 — {script} 확인"))
+            continue
+        if p.returncode != 0:
+            err = (p.stderr.strip().splitlines() or ["원인 불명"])[-1]
+            out.append((name, None, f"조회 실패: {err} — {script} 확인"))
+            continue
+        try:
+            data = json.loads(p.stdout)
+            assert isinstance(data["limits"], list)
+        except (json.JSONDecodeError, KeyError, AssertionError, TypeError):
+            out.append((name, None, f"출력 계약 위반 — {script} 확인"))
+            continue
+        out.append((name, data, None))
+    return out
+
+
+def usage_report(cfg: Config) -> str:
+    collected = collect_usage(cfg)
+    if not collected:
+        return "usage.d/ 에 조회 스크립트가 없다"
+    sections = [_render_section(name, data, err)
+                for name, data, err in collected]
     return "📊 사용량\n" + "\n".join(sections)
 
 
-def _run_script(script: Path) -> str:
-    name = script.stem
-    try:
-        p = subprocess.run(["bash", str(script)], capture_output=True,
-                           text=True, timeout=SCRIPT_TIMEOUT_S)
-    except subprocess.TimeoutExpired:
-        return f"[{name}] 조회 시간 초과 — {script} 확인"
-    if p.returncode != 0:
-        err = (p.stderr.strip().splitlines() or ["원인 불명"])[-1]
-        return f"[{name}] 조회 실패: {err} — {script} 확인"
-    try:
-        data = json.loads(p.stdout)
-        limits = data["limits"]
-        assert isinstance(limits, list)
-    except (json.JSONDecodeError, KeyError, AssertionError, TypeError):
-        return f"[{name}] 출력 계약 위반 — {script} 확인"
+def _render_section(name: str, data: dict | None, err: str | None) -> str:
+    if err:
+        return f"[{name}] {err}"
     lines = [f"[{name}]"]
-    for lim in limits:
+    for lim in data["limits"]:
         pct = lim.get("percent")
         if pct is None:
             continue

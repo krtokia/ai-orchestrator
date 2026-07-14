@@ -33,6 +33,21 @@ will interview the user and propose a task chain for approval)
 CURRENT SYSTEM STATE:
 {state}
 
+MODEL CATALOG (choices for add_task "provider"):
+{models}
+Remaining quota: {usage}
+MODEL SELECTION POLICY (for add_task "provider" — read the user's own words):
+- If the user named a specific model ("claude:opus", "opus로", "haiku로"),
+  respect it EXACTLY — never override.
+- If the user named only a provider ("claude로"), keep that provider but YOU
+  pick the tier by task difficulty (e.g. "claude:haiku" for a trivial edit,
+  "claude:fable" for hard design). Emit "provider:model".
+- If the user named neither, choose both provider and model by fit, matching
+  difficulty to trait/cost and preferring models with quota headroom.
+- The per-provider default is only the no-judgment fallback, NOT absolute — feel
+  free to move up/down a tier within the provider when the task is markedly
+  simple or complex. Use null only when you truly have no preference.
+
 {history_block}USER MESSAGE:
 {message}
 
@@ -92,8 +107,9 @@ def build_state(db: Db, workspaces: dict, auto_on: bool) -> str:
         note = f"({t['block_reason']})" if t["block_reason"] else ""
         plan = f" plan{t['plan_id']}.{t['plan_seq']}" if t["plan_id"] else ""
         kind = " [PLAN-TASK]" if t["kind"] == "plan" else ""
+        from .models import task_spec
         lines.append(f"  #{t['id']} {t['state']}{note}{kind}{plan}"
-                     f" [{t['provider']}] {' '.join(t['prompt'].split())[:80]}")
+                     f" [{task_spec(t)}] {' '.join(t['prompt'].split())[:80]}")
     for run in db.running_runs():
         lines.append(f"Running now: task {run['task_id']}"
                      f" ({_elapsed(run['started_at'])})"
@@ -107,9 +123,15 @@ def run_operator(cfg: Config, db: Db, message: str, workspaces: dict,
                  auto_on: bool) -> dict:
     """자유 텍스트 1건 처리. {"reply", "actions"} 또는 {"error"} 반환."""
     ocfg = cfg.operator
-    # 교체 토글(/op, settings)이 설정 파일보다 우선 — 재시작 없이 반영
-    provider = (db.get_setting("operator_provider")
-                or ocfg.get("provider") or cfg.default_provider)
+    # 교체 토글(/op, settings)이 설정 파일보다 우선 — 재시작 없이 반영.
+    # 값은 'provider[:model]' 표기 (§19). 프리셋이 설정에서 사라졌으면 기본으로 폴백
+    from .models import catalog, parse_spec, resolve_model_id, usage_snapshot
+    spec = (db.get_setting("operator_provider")
+            or ocfg.get("provider") or cfg.default_provider)
+    try:
+        provider, model_alias = parse_spec(str(spec), cfg.providers)
+    except ValueError:
+        provider, model_alias = cfg.default_provider, None
     rotate = int(ocfg.get("rotate_turns") or 30)
     turns = int(db.get_setting("operator_turns") or 0)
     session = db.get_setting("operator_session_id") or None
@@ -134,6 +156,7 @@ def run_operator(cfg: Config, db: Db, message: str, workspaces: dict,
 
     protocol = OPERATOR_PROTOCOL.format(
         state=build_state(db, workspaces, auto_on),
+        models=catalog(cfg.providers), usage=usage_snapshot(cfg, db),
         history_block=history_block, message=message, out_path=out_path)
     if cfg.user_language:
         protocol += LANGUAGE_NOTE.format(language=cfg.user_language)
@@ -144,6 +167,7 @@ def run_operator(cfg: Config, db: Db, message: str, workspaces: dict,
         run_id=0, prompt=protocol, workspace=workdir, run_dir=out_dir,
         status_path=out_path, permission_mode=cfg.permission_mode,
         timeout_s=int(ocfg.get("timeout_s") or 90),
+        model=resolve_model_id(cfg.providers, provider, model_alias),
         session_id=new_session,
     )
     # 봉투 claim은 무시한다 — 판정은 operator.json 파일만 (§18)

@@ -13,6 +13,12 @@ def _print(obj) -> None:
     print(json.dumps(obj, ensure_ascii=False, indent=2))
 
 
+def _parse_provider(spec, cfg) -> tuple[str, str | None]:
+    """--provider 'provider[:모델]' 표기 (§19). 미지정이면 설정 기본값."""
+    from .models import parse_spec
+    return parse_spec(spec or cfg.default_provider, cfg.providers)
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="orc")
     parser.add_argument("--config", default=None, help="orc.json 경로 (기본: ./orc.json)")
@@ -21,8 +27,11 @@ def main(argv=None) -> int:
     run_p = sub.add_parser("run", help="ad-hoc 단발 실행 (Task 없이)")
     run_p.add_argument("prompt")
     run_p.add_argument("--workspace", required=True, help="대상 작업 디렉터리")
-    run_p.add_argument("--provider", default=None, help="claude | codex")
+    run_p.add_argument("--provider", default=None,
+                       help="provider[:모델] (예: claude, claude:sonnet)")
     run_p.add_argument("--timeout", type=int, default=None)
+
+    sub.add_parser("models", help="모델 목록 — 쓸 수 있는 모델 vs 등록 프리셋 (§19)")
 
     show_p = sub.add_parser("show", help="기록된 Run 조회")
     show_p.add_argument("run_id", type=int)
@@ -94,12 +103,21 @@ def main(argv=None) -> int:
         if not workspace.is_dir():
             print(f"workspace not found: {workspace}", file=sys.stderr)
             return 2
-        result = execute_run(cfg, db,
-                             provider=args.provider or cfg.default_provider,
+        try:
+            provider, model = _parse_provider(args.provider, cfg)
+        except ValueError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
+        result = execute_run(cfg, db, provider=provider,
                              task_prompt=args.prompt, workspace=workspace,
-                             timeout_s=args.timeout)
+                             timeout_s=args.timeout, model=model)
         _print(result)
         return 0 if result["run_state"] == "SUCCEEDED" else 1
+
+    if args.command == "models":
+        from .models import available_report
+        print(available_report(cfg))
+        return 0
 
     if args.command == "show":
         _print(db.get_run(args.run_id))
@@ -110,9 +128,13 @@ def main(argv=None) -> int:
         if not workspace.is_dir():
             print(f"workspace not found: {workspace}", file=sys.stderr)
             return 2
-        task_id = tasks.add(db, args.goal, workspace,
-                            args.provider or cfg.default_provider,
-                            base_branch=args.base, kind="plan")
+        try:
+            provider, model = _parse_provider(args.provider, cfg)
+        except ValueError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
+        task_id = tasks.add(db, args.goal, workspace, provider,
+                            base_branch=args.base, kind="plan", model=model)
         _print(db.get_task(task_id))
         return 0
 
@@ -162,9 +184,13 @@ def _task_command(args, cfg, db) -> int:
         if not workspace.is_dir():
             print(f"workspace not found: {workspace}", file=sys.stderr)
             return 2
-        task_id = tasks.add(db, args.prompt, workspace,
-                            args.provider or cfg.default_provider,
-                            base_branch=args.base)
+        try:
+            provider, model = _parse_provider(args.provider, cfg)
+        except ValueError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
+        task_id = tasks.add(db, args.prompt, workspace, provider,
+                            base_branch=args.base, model=model)
         _print(db.get_task(task_id))
         return 0
     if tc == "list":

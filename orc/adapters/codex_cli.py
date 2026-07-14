@@ -24,8 +24,8 @@ class CodexCliAdapter(AgentAdapter):
     def _base_cmd(self, ctx: TaskContext) -> list[str]:
         cmd = [self.cfg.get("bin", "codex"), "exec", "--json", "--skip-git-repo-check"]
         cmd += PERMISSION_FLAGS[ctx.permission_mode]
-        if self.cfg.get("model"):
-            cmd += ["--model", self.cfg["model"]]
+        if ctx.model:  # 프리셋 해석은 호출부 — 어댑터는 값만 (§19)
+            cmd += ["--model", ctx.model]
         return cmd
 
     def run(self, ctx: TaskContext) -> Envelope:

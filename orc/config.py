@@ -26,8 +26,13 @@ DEFAULTS = {
     "workspaces": {},                     # 별명 → 경로 (텔레그램 /add용)
     "workspace_root": "~/orc-workspaces", # 텔레그램 /newws가 새 워크스페이스를 만들 위치
     "providers": {
-        "claude": {"bin": "claude", "model": None},
-        "codex": {"bin": "codex", "model": None},
+        # models: 프리셋 사전 (별명 → {id, trait, cost, usage_match}, §19).
+        # 별명이 사용자 대면 이름(provider:별명 표기), id가 실제 --model 값.
+        # default_model: 기본 프리셋 별명 (null이면 --model 미전달 — CLI 기본).
+        "claude": {"bin": "claude", "default_model": None, "models": {}},
+        "codex": {"bin": "codex", "default_model": None, "models": {}},
+        # gemini = Antigravity CLI (`agy`). --model 값은 표시명 (spike-verdict.md)
+        "gemini": {"bin": "agy", "default_model": None, "models": {}},
     },
     "telegram": {
         "token": None,                       # 토큰 직접 기입 (env가 우선)
