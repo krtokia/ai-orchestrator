@@ -88,9 +88,10 @@ MVP 단순화: 직접 추가한 Task는 곧바로 READY(PROPOSED는 플래너 �
 
 다음 작업 (우선순위 순):
 
-1. **실봇 손테스트** — 플래너 체인 구간 + 자동 완료 + v0.7(반려 재작업·재계획) ([manual-test-planner.md](docs/manual-test-planner.md), 데몬·어댑터 재시작 필요)
-2. Task 완료 조건(필수 산출물) 검증 (설계 §11 미결 0번)
-3. v0.8 — 자유 텍스트 → 오퍼레이터 라우팅 (북극성 §15, 설계부터)
+1. **계획 검토 UX — 설계 초안 승인 대기**: [design_snapshot_v0_1.md §17](docs/design_snapshot_v0_1.md). A) 계획 전문을 md 문서로 첨부 전송(sendDocument) + /show 전문화, B) 계획 제안에 답장 → 같은 세션 재계획(이전 제안 자동 대체, 승인 전 한정, 횟수 무제한), C) 답장이 질문이면 플래너가 답하고 되묻기 (봉투 계약 내). 승인 후 구현 착수
+2. 실봇 손테스트 — 플래너 체인 구간 + 자동 완료 + v0.7 ([manual-test-planner.md](docs/manual-test-planner.md))
+3. Task 완료 조건(필수 산출물) 검증 (설계 §11 미결 0번)
+4. v0.8 — 자유 텍스트 → 오퍼레이터 라우팅 (북극성 §15, 설계부터)
 
 장기 방향(북극성): 자유 텍스트 → 상주 오퍼레이터 AI 라우팅 + 워크스페이스별 지식 저장소 — [design_snapshot_v0_1.md §15](docs/design_snapshot_v0_1.md), §6 데이터 이원화. 설계 결정 시 §15와 충돌하는지 확인.
 
