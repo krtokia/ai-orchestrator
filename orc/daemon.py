@@ -195,6 +195,7 @@ class Daemon:
         elif result.get("plan_error"):
             self._log(f"task {task_id}: plan.json 불량 — {result['plan_error']}")
         self._maybe_review(t, result["run_id"])
+        self._maybe_replan(t)
 
     def _maybe_review(self, task: dict, run_id: int) -> None:
         """REVIEW 도달 시 읽기 전용 리뷰어 실행. 실패해도 흐름을 막지 않는다
@@ -213,6 +214,8 @@ class Daemon:
                       f" — {(r['summary'] or '')[:80]}")
             if r["verdict"] == "APPROVE" and self._auto_complete_on():
                 self._auto_complete(task_id)
+            elif r["verdict"] == "REJECT":
+                self._maybe_rework(task_id, r)
         except Exception as e:
             # REVIEW 푸시가 버튼 없이 나갔으므로(리뷰 대기 안내), 실패해도
             # 판정 불능 알림으로 완료 버튼이 도착하게 한다
@@ -221,6 +224,35 @@ class Daemon:
                                      {"verdict": "UNKNOWN",
                                       "summary": f"리뷰 실행 실패: {e}",
                                       "issues": [], "provider": provider})
+
+    def _maybe_rework(self, task_id: int, review: dict) -> None:
+        """REJECT → 같은 Task 자동 재작업 (§16-A). 상한 도달·비활성이면 REVIEW
+        유지 — 반려 푸시가 이미 사람에게 나가 있으므로 흐름은 안 막힌다."""
+        if not self.cfg.reviewer.get("feedback_loop", True):
+            return
+        task = self.db.get_task(task_id)
+        if task.get("state") != "REVIEW":
+            return
+        if task["review_retries"] >= tasks.REVIEW_RETRY_MAX:
+            self._log(f"task {task_id}: 반려 재작업 상한 도달 — 사람 판단 대기")
+            return
+        t = tasks.reject_rework(self.db, task_id, review.get("summary") or "",
+                                review.get("issues") or [])
+        self._log(f"task {task_id}: 반려 → 자동 재작업"
+                  f" ({t['review_retries']}/{tasks.REVIEW_RETRY_MAX})")
+
+    def _maybe_replan(self, task: dict) -> None:
+        """체인 Task SEMANTIC 실패 → 재계획 플랜 자동 투입 (§16-B, 계보당 1회)."""
+        if not (task["state"] == "BLOCKED"
+                and task["block_reason"] == "SEMANTIC_FAILURE"
+                and task.get("plan_id")):
+            return
+        new_id = tasks.start_replan(self.cfg, self.db, task)
+        if new_id:
+            self._log(f"task {task['id']}: SEMANTIC 실패 → 재계획 플랜"
+                      f" task {new_id} 투입")
+        else:
+            self._log(f"task {task['id']}: 재계획 상한 도달 — 사람 판단 대기")
 
     def _auto_complete_on(self) -> bool:
         """실행 중 토글(DB settings, /auto로 변경)이 있으면 그것이, 없으면 설정

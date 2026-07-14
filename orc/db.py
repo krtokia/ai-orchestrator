@@ -41,6 +41,9 @@ CREATE TABLE IF NOT EXISTS tasks (
     plan_id INTEGER,              -- 이 Task를 만든 플랜 Task의 id (체인 소속)
     plan_seq INTEGER,             -- 체인 내 순서 (1부터, 선형 의존성)
     done_criteria TEXT,           -- 완료 조건 자유 텍스트 (구현 프롬프트·리뷰에 병합)
+    review_retries INTEGER NOT NULL DEFAULT 0,  -- 리뷰 반려 자동 재작업 횟수 (§16-A)
+    feedback TEXT,                -- 미소비 리뷰 반려 사유 (다음 Run에 전달 후 해제)
+    replan_of INTEGER,            -- 재계획 플랜: 대체하는 원 플랜 Task id (§16-B)
     requeued INTEGER NOT NULL DEFAULT 0,        -- 차단 해제 복귀 우선권 (큐 정책)
     resume_next INTEGER NOT NULL DEFAULT 0,     -- 다음 Run은 세션 resume으로 이어가기 (INTERRUPTED 복구)
     transient_retries INTEGER NOT NULL DEFAULT 0,
@@ -102,6 +105,10 @@ MIGRATIONS = [
     ("tasks", "plan_id", "ALTER TABLE tasks ADD COLUMN plan_id INTEGER"),
     ("tasks", "plan_seq", "ALTER TABLE tasks ADD COLUMN plan_seq INTEGER"),
     ("tasks", "done_criteria", "ALTER TABLE tasks ADD COLUMN done_criteria TEXT"),
+    ("tasks", "review_retries",
+     "ALTER TABLE tasks ADD COLUMN review_retries INTEGER NOT NULL DEFAULT 0"),
+    ("tasks", "feedback", "ALTER TABLE tasks ADD COLUMN feedback TEXT"),
+    ("tasks", "replan_of", "ALTER TABLE tasks ADD COLUMN replan_of INTEGER"),
 ]
 
 
@@ -192,17 +199,24 @@ class Db:
 
     def add_task(self, prompt: str, workspace: str, provider: str,
                  state: str = "READY", created_by: str = "USER",
-                 base_branch: str | None = None, kind: str = "work") -> int:
+                 base_branch: str | None = None, kind: str = "work",
+                 replan_of: int | None = None) -> int:
         now = _now()
         cur = self.conn.execute(
             "INSERT INTO tasks (prompt, workspace, provider, state, created_by,"
-            " base_branch, kind, created_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " base_branch, kind, replan_of, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (prompt, workspace, provider, state, created_by, base_branch, kind,
-             now, now),
+             replan_of, now, now),
         )
         self.conn.commit()
         return cur.lastrowid
+
+    def replan_exists(self, plan_id: int) -> bool:
+        row = self.conn.execute(
+            "SELECT 1 FROM tasks WHERE kind = 'plan' AND replan_of = ? LIMIT 1",
+            (plan_id,)).fetchone()
+        return row is not None
 
     def register_plan(self, plan_task: dict, items: list[dict],
                       payload: dict, plan_fields: dict) -> list[int]:

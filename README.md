@@ -68,11 +68,13 @@ MVP 단순화: 직접 추가한 Task는 곧바로 READY(PROPOSED는 플래너 �
 
 **자동 완료 구현** (2026-07-14): `/auto on` 토글 — 오프라인 e2e에서 계획 승인 1번으로 체인 3개 무인 완주(머지 3건, AUTO_COMPLETED 알림, off 시 REVIEW 유지) 검증.
 
+**v0.7 실패 처리 구현** (2026-07-14, [설계 §16](docs/design_snapshot_v0_1.md) 승인→구현): A) 리뷰 REJECT → 같은 세션 자동 재작업(지적 사항을 feedback으로 전달, 상한 2회 후 사람 대기, `reviewer.feedback_loop` 기본 on). B) 체인 Task SEMANTIC 실패 → 재계획 플랜 자동 투입(원 계획+실패 보고+잔여 목록 조립, 계보당 1회), 새 계획 승인 시 실패 Task·잔여 PROPOSED 자동 취소. 오프라인 e2e: 반려→재작업→재리뷰 APPROVE(세션 동일), 상한 초과 정지, 실패→재계획→구체인 취소→새 체인 무인 완주 + 기존 A/B 시나리오 회귀 통과. auto+feedback 둘 다 켜면 "구현→리뷰→반려→수정→승인→머지" 완전 무인.
+
 다음 작업 (우선순위 순):
 
-1. **v0.7 실패 처리 고도화 — 설계 초안 승인 대기**: [design_snapshot_v0_1.md §16](docs/design_snapshot_v0_1.md). A) 리뷰 REJECT 시 같은 세션 자동 재작업(상한 2회), B) 체인 Task SEMANTIC 실패 시 재계획 플랜 자동 투입(plan당 1회, 승인은 사람). 승인 후 구현 착수
-2. 플래너·자동완료 실봇 손테스트 마무리 ([manual-test-planner.md](docs/manual-test-planner.md) — 체인 구간)
-3. Task 완료 조건(필수 산출물) 검증 (설계 §11 미결 0번)
+1. **실봇 손테스트** — 플래너 체인 구간 + 자동 완료 + v0.7(반려 재작업·재계획) ([manual-test-planner.md](docs/manual-test-planner.md), 데몬·어댑터 재시작 필요)
+2. Task 완료 조건(필수 산출물) 검증 (설계 §11 미결 0번)
+3. v0.8 — 자유 텍스트 → 오퍼레이터 라우팅 (북극성 §15, 설계부터)
 
 장기 방향(북극성): 자유 텍스트 → 상주 오퍼레이터 AI 라우팅 + 워크스페이스별 지식 저장소 — [design_snapshot_v0_1.md §15](docs/design_snapshot_v0_1.md), §6 데이터 이원화. 설계 결정 시 §15와 충돌하는지 확인.
 

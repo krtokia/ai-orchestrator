@@ -452,6 +452,13 @@ class TelegramMessenger:
         if note["kind"] == "PLAN_PROPOSED":
             self._push_plan(task_id, payload)
             return
+        if note["kind"] == "REPLAN_STARTED":
+            self.send(f"🔁📋 Task {payload.get('failed_task')} 실패 → 재계획"
+                      f" 플래너 자동 투입 (플랜 Task {task_id})\n"
+                      f"인터뷰/계획 제안이 곧 온다. 새 계획 승인 시 기존 잔여"
+                      f" Task는 자동 취소된다")
+            self._log(f"푸시: 재계획 시작 (plan task {task_id})")
+            return
         if note["kind"] == "AUTO_COMPLETED":
             merge = payload.get("merge") or {}
             chain = (f"\n→ 다음 계획 Task {payload['chain_next']} 자동 진행"
@@ -541,8 +548,15 @@ class TelegramMessenger:
         if len(issues) > 5:
             lines.append(f"  … 외 {len(issues) - 5}건")
         if verdict == "REJECT":
-            lines.append(f"보완 지시: /add <워크스페이스> <프롬프트>"
-                         f" / 무시하고 진행: /complete {task_id}")
+            t = self.db.get_task(task_id)
+            if t.get("state") in ("READY", "RUNNING"):
+                lines.append(f"🔁 자동 재작업 진행 중"
+                             f" ({t['review_retries']}/2) — 같은 세션에서 수정 후 재리뷰")
+            else:
+                if t.get("review_retries", 0) >= 2:
+                    lines.append("자동 재작업 상한(2회) 도달 — 사람 판단 필요")
+                lines.append(f"보완 지시: /add <워크스페이스> <프롬프트>"
+                             f" / 무시하고 진행: /complete {task_id}")
         self.send("\n".join(lines), buttons=buttons)
         self._log(f"푸시: task {task_id} 리뷰 {verdict}")
 

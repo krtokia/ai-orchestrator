@@ -18,6 +18,7 @@ from .envelope import NEEDS_INPUT, TASK_DONE, UNKNOWN
 
 TRANSIENT_RETRY_MAX = 2  # 미결 항목의 N값 — MVP 상수, 추후 설정으로
 PLAN_TASKS_MAX = 10      # 초과분은 잘라내지 않고 격리 — 과대 계획은 사람이 봐야 한다 (§14)
+REVIEW_RETRY_MAX = 2     # 리뷰 반려 자동 재작업 상한 — 초과 시 사람 판단 (§16-A)
 
 CONTINUE_PROMPT = (
     "You were interrupted before finishing. Continue the task from where you "
@@ -28,6 +29,25 @@ ANSWERS_PROMPT = (
     "The user answered your questions:\n{answers}\n"
     "Continue the task with these answers. The original task was:\n{prompt}"
 )
+
+FEEDBACK_PROMPT = (
+    "A code reviewer REJECTED your work with these findings:\n{issues}\n"
+    "Fix these problems, then finish the task again. The original task was:\n{prompt}"
+)
+
+REPLAN_PROMPT = """[재계획] 아래 계획이 순차 실행 중 실패했다. 실패 지점부터의 대체 계획을 세워라.
+
+원 계획 요청:
+{plan_prompt}
+
+실패한 Task (체인 {seq}번): {failed_prompt}
+실패 보고: {summary}
+
+아직 시작되지 않은 잔여 Task (승인 시 자동 취소되고 새 계획으로 대체된다):
+{remaining}
+
+앞선 체인의 완료분은 이미 base에 머지되어 있다 — 그 위에서 이어갈 계획을 세워라.
+불명확한 점은 사용자에게 질문하라."""
 
 
 class TaskError(Exception):
@@ -161,6 +181,10 @@ def _execute_with_continuity(cfg: Config, db: Db, task: dict, workspace: Path,
         text = "\n".join(f"- {a['question_id'] or a['id']}: {a['question_text']}"
                          f" -> {a['answer']}" for a in answers)
         followup = ANSWERS_PROMPT.format(answers=text, prompt=base_prompt)
+    elif task.get("feedback"):
+        # 리뷰 반려 재작업: 지적 사항을 들고 같은 세션에서 수정 (§16-A)
+        followup = FEEDBACK_PROMPT.format(issues=task["feedback"],
+                                          prompt=base_prompt)
     elif session and (task["transient_retries"] > 0 or task.get("resume_next")):
         # TIMED_OUT 재시도 또는 INTERRUPTED 복구 후: 세션을 이어간다
         followup = CONTINUE_PROMPT.format(prompt=base_prompt)
@@ -195,7 +219,8 @@ def _decide_transition(cfg: Config, db: Db, task: dict,
     run_state = result["run_state"]
     claim = result.get("agent_claim")
     session = result.get("session_id")
-    base = {"last_session_id": session, "resume_next": 0}  # 소모된 resume 플래그 해제
+    # 소모된 resume 플래그·반려 피드백 해제 (피드백은 이번 Run에 이미 전달됨)
+    base = {"last_session_id": session, "resume_next": 0, "feedback": None}
 
     if run_state == "SUCCEEDED":
         if result.get("block_reason") == "RESULT_ENVELOPE_MISSING":
@@ -273,10 +298,63 @@ def approve_plan(db: Db, plan_task_id: int) -> dict:
         if t["state"] == "CANCELLED":
             continue  # 승인 전 개별 제외 — 건너뛴다
         if t["state"] == "PROPOSED":
+            # 재계획 승인 = 구체인 대체: 실패 Task(BLOCKED)와 잔여 PROPOSED 취소 (§16-B)
+            if plan.get("replan_of"):
+                for old in db.plan_children(plan["replan_of"]):
+                    if old["state"] in ("PROPOSED", "BLOCKED"):
+                        db.update_task(old["id"], state="CANCELLED",
+                                       block_reason=None)
             db.update_task(t["id"], state="READY")
             return db.get_task(t["id"])
         raise TaskError(f"이미 승인된 계획 (Task {t['id']} {t['state']})")
     raise TaskError("승격할 Task 없음 (전부 취소됨)")
+
+
+def reject_rework(db: Db, task_id: int, summary: str, issues: list) -> dict:
+    """리뷰 REJECT → 같은 Task 자동 재작업 (§16-A). REVIEW → READY(복귀 우선),
+    지적 사항은 feedback으로 다음 Run에 전달된다 (세션 보존 → resume)."""
+    task = _require_state(db, task_id, "REVIEW")
+    if task["review_retries"] >= REVIEW_RETRY_MAX:
+        raise TaskError(f"재작업 상한({REVIEW_RETRY_MAX}회) 도달 — 사람 판단 필요")
+    text = summary or ""
+    if issues:
+        text += "\n" + "\n".join(f"- {i}" for i in issues)
+    db.update_task(task_id, state="READY", requeued=1,
+                   review_retries=task["review_retries"] + 1,
+                   feedback=text.strip() or "(사유 미기재 반려)")
+    return db.get_task(task_id)
+
+
+def start_replan(cfg: Config, db: Db, failed_task: dict) -> int | None:
+    """체인 Task SEMANTIC 실패 → 재계획 플랜 Task 자동 투입 (§16-B).
+
+    상한: 같은 계획 계보당 1회 — 재계획 체인(replan_of 있음)이 또 실패하거나
+    이미 재계획이 존재하면 None (BLOCKED 유지, 사람 판단)."""
+    plan_task = db.get_task(failed_task["plan_id"])
+    if not plan_task or plan_task.get("replan_of"):
+        return None
+    if db.replan_exists(plan_task["id"]):
+        return None
+    remaining = [t for t in db.plan_children(plan_task["id"])
+                 if (t["plan_seq"] or 0) > (failed_task["plan_seq"] or 0)
+                 and t["state"] == "PROPOSED"]
+    run = db.get_run(db.last_run_id(failed_task["id"]) or 0)
+    summary = json.loads(run.get("claim_payload") or "{}").get("summary") \
+        if run else None
+    prompt = REPLAN_PROMPT.format(
+        plan_prompt=plan_task["prompt"],
+        seq=failed_task["plan_seq"], failed_prompt=failed_task["prompt"],
+        summary=summary or "(보고 없음)",
+        remaining="\n".join(f"- (#{t['id']}) {t['prompt']}" for t in remaining)
+                  or "(없음)")
+    new_id = db.add_task(prompt, plan_task["workspace"], plan_task["provider"],
+                         created_by="ORCHESTRATOR", kind="plan",
+                         base_branch=plan_task["base_branch"],
+                         replan_of=plan_task["id"])
+    db.add_notification(new_id, "REPLAN_STARTED",
+                        {"failed_task": failed_task["id"],
+                         "plan_id": plan_task["id"]})
+    return new_id
 
 
 def _promote_next(db: Db, done_task: dict) -> dict | None:
