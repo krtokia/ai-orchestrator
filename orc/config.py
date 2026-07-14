@@ -14,6 +14,7 @@ DEFAULTS = {
         "enabled": True,
         "provider": "claude",             # null이면 default_provider
         "timeout_s": 300,
+        "auto_complete": False,           # APPROVE 시 자동 머지. 실행 중 토글(/auto)이 우선
     },
     "workspaces": {},                     # 별명 → 경로 (텔레그램 /add용)
     "workspace_root": "~/orc-workspaces", # 텔레그램 /newws가 새 워크스페이스를 만들 위치

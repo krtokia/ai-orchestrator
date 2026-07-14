@@ -41,6 +41,7 @@ HELP = """orc 원격 명령:
 /show <id> — Task 상세 + 열린 질문
 /answer <id> <질문id> <내용> — 질문에 자유 답변
 /complete <id> — REVIEW → DONE (+base 브랜치로 클린 머지)
+/auto [on|off] — 리뷰어 APPROVE 시 자동 완료(머지·체인 진행) 토글
 /unblock <id> — BLOCKED → READY 재시도
 /release <id> — RUNNING 잔류 복구
 /cancel <id> — Task 취소 (계획 승인 전 개별 제외에도 사용)
@@ -241,6 +242,8 @@ class TelegramMessenger:
                 return self._cmd_add(text)
             if cmd == "/plan" and len(args) >= 2:
                 return self._cmd_add(text, kind="plan")
+            if cmd == "/auto":
+                return self._cmd_auto(args[0].lower() if args else None)
             if cmd == "/approve" and len(args) == 1:
                 t = tasks.approve_plan(self.db, int(args[0]))
                 return (f"계획 승인 — Task {t['id']}(1번) READY,"
@@ -264,6 +267,18 @@ class TelegramMessenger:
         except ValueError:
             return "인자 형식 오류. /help 참고"
         return "알 수 없는 명령 또는 인자 부족. /help 참고"
+
+    def _cmd_auto(self, arg: str | None) -> str:
+        if arg in ("on", "off"):
+            self.db.set_setting("auto_complete", arg)
+            return ("🤖 자동 완료 ON — 리뷰어 APPROVE 시 사람 버튼 없이"
+                    " 머지·체인 진행 (끄기: /auto off)" if arg == "on"
+                    else "자동 완료 OFF — APPROVE여도 완료 버튼을 기다린다")
+        v = self.db.get_setting("auto_complete")
+        cur = v if v is not None else \
+            ("on" if self.cfg.reviewer.get("auto_complete") else "off")
+        src = "토글" if v is not None else "설정 기본값"
+        return f"자동 완료: {cur} ({src}). 변경: /auto on | /auto off"
 
     def _cmd_ws(self) -> str:
         if not self.workspaces:
@@ -437,6 +452,18 @@ class TelegramMessenger:
         if note["kind"] == "PLAN_PROPOSED":
             self._push_plan(task_id, payload)
             return
+        if note["kind"] == "AUTO_COMPLETED":
+            merge = payload.get("merge") or {}
+            chain = (f"\n→ 다음 계획 Task {payload['chain_next']} 자동 진행"
+                     if payload.get("chain_next") else "")
+            self.send(f"🤖✅ {head}\n자동 완료 {_merge_note(merge)}{chain}")
+            self._log(f"푸시: task {task_id} 자동 완료")
+            return
+        if note["kind"] == "AUTO_COMPLETE_FAILED":
+            self.send(f"🤖⚠️ {head}\n자동 완료 실패 — {payload.get('error')}"
+                      f"\nTask는 REVIEW 유지. 수습 후 /complete {task_id}")
+            self._log(f"푸시: task {task_id} 자동 완료 실패")
+            return
         if note["kind"] == "REVIEW":
             summary = self._last_summary(task_id)
             report = f"\n보고: {summary}" if summary else ""
@@ -503,6 +530,10 @@ class TelegramMessenger:
             lines.append(f"🔍⚠️ {head}\n리뷰({provider}): 판정 불능 — 직접 확인 필요")
             buttons = [[{"text": "직접 확인했음 — 완료 처리",
                          "callback_data": f"cmp:{task_id}"}]]
+        if self.db.get_task(task_id).get("state") == "DONE":
+            # 자동 완료가 이미 처리됨 — 죽은 완료 버튼을 내보내지 않는다
+            buttons = None
+            lines.append("(자동 완료 처리됨)")
         if summary:
             lines.append(f"소견: {_preview(summary, 300)}")
         for i, issue in enumerate(issues[:5], 1):

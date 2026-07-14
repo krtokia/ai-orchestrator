@@ -72,6 +72,11 @@ CREATE TABLE IF NOT EXISTS notifications (
     sent_at TEXT                  -- NULL = 미전송 아웃박스 (메신저 어댑터가 드레인)
 );
 
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,         -- 실행 중 토글 (데몬·어댑터 공유, 설정 파일보다 우선)
+    value TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS reviews (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     task_id INTEGER NOT NULL,
@@ -350,6 +355,20 @@ class Db:
         row = self.conn.execute(
             "SELECT COUNT(*) c FROM reviews WHERE task_id = ?", (task_id,)).fetchone()
         return row["c"]
+
+    # --- settings (실행 중 토글) ---
+
+    def get_setting(self, key: str) -> str | None:
+        row = self.conn.execute("SELECT value FROM settings WHERE key = ?",
+                                (key,)).fetchone()
+        return row["value"] if row else None
+
+    def set_setting(self, key: str, value: str) -> None:
+        self.conn.execute(
+            "INSERT INTO settings (key, value) VALUES (?, ?)"
+            " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (key, value))
+        self.conn.commit()
 
     # --- notifications (메신저 아웃박스) ---
 

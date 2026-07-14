@@ -211,6 +211,8 @@ class Daemon:
             r = run_review(self.cfg, self.db, task, run_id)
             self._log(f"task {task_id}: 리뷰 {r['verdict']}"
                       f" — {(r['summary'] or '')[:80]}")
+            if r["verdict"] == "APPROVE" and self._auto_complete_on():
+                self._auto_complete(task_id)
         except Exception as e:
             # REVIEW 푸시가 버튼 없이 나갔으므로(리뷰 대기 안내), 실패해도
             # 판정 불능 알림으로 완료 버튼이 도착하게 한다
@@ -219,6 +221,30 @@ class Daemon:
                                      {"verdict": "UNKNOWN",
                                       "summary": f"리뷰 실행 실패: {e}",
                                       "issues": [], "provider": provider})
+
+    def _auto_complete_on(self) -> bool:
+        """실행 중 토글(DB settings, /auto로 변경)이 있으면 그것이, 없으면 설정
+        파일 기본값. 판단 시점마다 새로 읽는다 — 재시작 없이 토글 반영."""
+        v = self.db.get_setting("auto_complete")
+        if v is not None:
+            return v == "on"
+        return bool(self.cfg.reviewer.get("auto_complete"))
+
+    def _auto_complete(self, task_id: int) -> None:
+        """APPROVE 권고 + 토글 on → 사람 버튼 없이 complete(머지+체인 승격).
+        실패해도 Task는 REVIEW 유지 — 완료 버튼 경로가 그대로 살아 있다."""
+        try:
+            done = tasks.complete(self.db, task_id, self.cfg)
+            self.db.add_notification(task_id, "AUTO_COMPLETED",
+                                     {"merge": done.get("merge"),
+                                      "chain_next": done.get("chain_next")})
+            chain = (f", 다음 계획 Task {done['chain_next']}"
+                     if done.get("chain_next") else "")
+            self._log(f"task {task_id}: 자동 완료 (APPROVE + auto on){chain}")
+        except tasks.TaskError as e:
+            self.db.add_notification(task_id, "AUTO_COMPLETE_FAILED",
+                                     {"error": str(e)})
+            self._log(f"task {task_id}: 자동 완료 실패 — {e}")
 
     def _log_state(self) -> None:
         """상태 변화 시에만 IDLE/WAITING 로그 (스팸 방지)."""
