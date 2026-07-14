@@ -62,7 +62,7 @@ MVP 단순화: 직접 추가한 Task는 곧바로 READY(PROPOSED는 플래너 �
 
 **사용자 대면 언어**: `orc.json`의 `user_language`(기본 Korean)가 프로토콜에 주입되어 에이전트의 질문·보고 텍스트 언어를 강제한다.
 
-**계획 검토 UX** (v0.6.x — [설계 §17](docs/design_snapshot_v0_1.md)): 계획 제안 시 요약 푸시 + **전문 md 문서 첨부**(sendDocument, stdlib multipart — 채팅 4,096자 한계 우회). 제안 메시지에 **답장하면 수정지시/질문**: 수정이면 플래너가 같은 세션에서 plan.json 전체를 다시 써서 이전 PROPOSED를 자동 대체, 질문이면 계획을 바꾸지 않고 NEEDS_INPUT으로 답+되묻기(판별은 플래너 몫, 프로토콜 지시). 승인 전 한정·횟수 무제한, CLI는 `orc task revise`. `/show`는 전문 표시(+완료 조건), 긴 응답은 줄 경계 분할 전송.
+**계획 검토 UX** (v0.6.x — [설계 §17](docs/design_snapshot_v0_1.md)): 계획 제안 시 요약 푸시 + **전문 md 문서 첨부**(sendDocument, stdlib multipart — 채팅 4,096자 한계 우회). 제안 메시지에 **답장하면 수정지시/질문**: 수정이면 플래너가 같은 세션에서 plan.json 전체를 다시 써서 이전 PROPOSED를 자동 대체, 질문이면 계획을 바꾸지 않고 NEEDS_INPUT으로 답+되묻기(판별은 플래너 몫, 프로토콜 지시). 승인 전 한정·횟수 무제한, CLI는 `orc task revise`. `/show`는 채팅에 상태 한 줄 + **상세 전문을 md 문서 첨부**(프롬프트·완료 조건·열린 질문·마지막 보고, 실패 시 텍스트 폴백), 긴 응답은 줄 경계 분할 전송.
 
 **플래너** (오퍼레이터 AI 두 번째 조각, v0.6 — [설계 §14](docs/design_snapshot_v0_1.md)): `/plan`(또는 `orc plan`)으로 목표+자유 컨텍스트를 던지면 플래너가 **일반 Task로** 실행되어 요구사항을 인터뷰한다(NEEDS_INPUT 왕복 무제한 — 프로토콜이 "많이 물을수록 좋다"로 지시, 이미 준 정보는 다시 묻지 않음). 산출된 plan.json이 유효하면 자식 Task들을 PROPOSED로 등록(+플랜 DONE, 한 트랜잭션)하고 계획 요약을 Task id와 함께 푸시한다. [전체 승인] 버튼(또는 `/approve`)으로 1번만 READY, 이후 **머지 완료마다 다음 seq가 자동 READY**(선형 체인, `complete()`에서 결정적으로). 승인 전 개별 제외는 `/cancel <id>`(체인이 건너뜀). plan.json 누락/불량·tasks 10개 초과는 `BLOCKED(PLAN_MISSING)` 격리(세션 보존 — unblock 시 같은 세션에서 재작성). 각 Task의 `done_criteria`는 구현 프롬프트와 리뷰어 프롬프트에 병합된다. 손테스트: [docs/manual-test-planner.md](docs/manual-test-planner.md)
 

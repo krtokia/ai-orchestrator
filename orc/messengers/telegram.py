@@ -432,24 +432,51 @@ class TelegramMessenger:
         return "\n".join(lines)
 
     def _cmd_show(self, task_id: int) -> str:
+        """상태 한 줄은 채팅으로, 전문 상세는 md 문서 첨부로 (§17-A).
+        문서 전송 실패 시 전문 텍스트 분할 전송으로 폴백."""
         t = self.db.get_task(task_id)
         if not t:
             return f"Task {task_id} 없음"
-        lines = [f"#{t['id']} {t['state']}"
-                 + (f"({t['block_reason']})" if t["block_reason"] else ""),
-                 f"공급자: {t['provider']} / 재시도 {t['transient_retries']}"
-                 f" / requeued {t['requeued']}",
-                 f"워크스페이스: {t['workspace']}",
-                 f"프롬프트:\n{t['prompt']}"]  # 전문 — 승인 판단 근거를 자르지 않는다 (§17-A)
-        if t.get("done_criteria"):
-            lines.append(f"완료 조건: {t['done_criteria']}")
         open_qs = self.db.open_questions(task_id)
+        head = (f"#{t['id']} {t['state']}"
+                + (f"({t['block_reason']})" if t["block_reason"] else "")
+                + f" [{t['provider']}] {_preview(t['prompt'], 60)}")
+        hint = (f"\n열린 질문 {len(open_qs)}개 — 질문 메시지에 답장하거나"
+                f" /answer {task_id} <질문id> <내용>") if open_qs else ""
+        doc = self._task_doc(t, open_qs)
+        try:
+            self.send_document(f"task-{task_id}.md", doc.encode(),
+                               caption=f"Task {task_id} 상세")
+            return f"{head}{hint}\n(전문은 첨부 문서)"
+        except (TelegramError, urllib.error.URLError, OSError) as e:
+            self._log(f"task 문서 전송 실패 — 텍스트 폴백: {e}")
+            return f"{head}{hint}\n\n{doc}"
+
+    def _task_doc(self, t: dict, open_qs: list[dict]) -> str:
+        lines = [f"# Task #{t['id']} — {t['state']}"
+                 + (f" ({t['block_reason']})" if t["block_reason"] else ""), ""]
+        meta = [f"- 공급자: {t['provider']}",
+                f"- 워크스페이스: {t['workspace']}",
+                f"- 재시도: transient {t['transient_retries']}"
+                f" / 리뷰 반려 {t.get('review_retries', 0)}"]
+        if t.get("plan_id"):
+            meta.append(f"- 계획: 플랜 Task {t['plan_id']}의 {t['plan_seq']}번")
+        if t.get("kind") == "plan":
+            meta.append("- 종류: 플랜 Task")
+        lines += meta + ["", "## 프롬프트", "", t["prompt"], ""]
+        if t.get("done_criteria"):
+            lines += ["## 완료 조건", "", t["done_criteria"], ""]
+        if t.get("feedback"):
+            lines += ["## 대기 중 피드백", "", t["feedback"], ""]
         if open_qs:
-            lines.append("열린 질문:")
+            lines += ["## 열린 질문", ""]
             for q in open_qs:
                 qid = q["question_id"] or str(q["id"])
-                lines.append(f"  [{qid}] {_preview(q['question_text'], 100)}")
-            lines.append(f"답변: /answer {task_id} <질문id> <내용>")
+                lines.append(f"- [{qid}] {q['question_text']}")
+            lines.append("")
+        summary = self._last_summary(t["id"])
+        if summary:
+            lines += ["## 마지막 보고", "", summary, ""]
         return "\n".join(lines)
 
     # --- 인바운드: 버튼 콜백 ---
