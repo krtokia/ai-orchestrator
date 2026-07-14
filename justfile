@@ -30,6 +30,13 @@ status:
 logs:
     tail -n 20 -F var/daemon.log var/telegram.log
 
+# 운영 데이터 전체 초기화 (DB·Run 로그 삭제 — Task 전부 사라짐!). 사용: just reset yes
+reset confirm="":
+    @[ "{{confirm}}" = "yes" ] || { echo "정말 지우려면: just reset yes  (Task·Run 기록·로그 전부 삭제)"; exit 1; }
+    @just down > /dev/null
+    rm -rf var
+    @echo "var/ 삭제됨 — 다음 just up 때 빈 DB로 재생성된다"
+
 # 데몬만 포그라운드로 (손테스트용)
 daemon:
     python3 -m orc daemon --poll 2
