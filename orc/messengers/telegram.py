@@ -435,8 +435,8 @@ class TelegramMessenger:
             if cmd == "/op":
                 return self._cmd_op(args[0].lower() if args else None)
             if cmd == "/usage":
-                from ..usage import fetch_claude_usage, render_usage
-                return render_usage(fetch_claude_usage())
+                from ..usage import usage_report
+                return usage_report(self.cfg)
             if cmd == "/approve" and len(args) == 1:
                 t = tasks.approve_plan(self.db, int(args[0]))
                 return (f"계획 승인 — Task {t['id']}(1번) READY,"
