@@ -287,10 +287,13 @@ def _parse_plan(path: Path, providers: set) -> tuple[dict | None, str]:
         provider = item.get("provider")
         if provider is not None and provider not in providers:
             return None, f"tasks[{i}] 모르는 provider: {provider}"
+        reviewer = item.get("reviewer")
+        if reviewer is not None and reviewer not in providers:
+            return None, f"tasks[{i}] 모르는 reviewer: {reviewer}"
         criteria = str(item.get("done_criteria") or "").strip()
         parsed.append({"prompt": str(item["prompt"]).strip(),
                        "done_criteria": criteria or None,
-                       "provider": provider})
+                       "provider": provider, "reviewer": reviewer})
     return {"goal": str(data.get("goal", "")).strip(), "tasks": parsed}, ""
 
 

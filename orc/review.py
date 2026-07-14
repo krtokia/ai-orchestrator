@@ -63,7 +63,9 @@ def run_review(cfg: Config, db: Db, task: dict, run_id: int | None) -> dict:
     task_id = task["id"]
     workspace = Path(task["workspace"])
     rcfg = cfg.reviewer
-    provider = rcfg.get("provider") or cfg.default_provider
+    # Task별 리뷰어(계획이 명시, §14 확장) > 설정 기본값 > default_provider
+    provider = task.get("reviewer") or rcfg.get("provider") \
+        or cfg.default_provider
     branch = gitspace.branch_name(task_id)
     base = task.get("base_branch") or cfg.base_branch
 

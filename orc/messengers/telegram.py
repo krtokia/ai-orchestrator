@@ -455,7 +455,8 @@ class TelegramMessenger:
     def _task_doc(self, t: dict, open_qs: list[dict]) -> str:
         lines = [f"# Task #{t['id']} — {t['state']}"
                  + (f" ({t['block_reason']})" if t["block_reason"] else ""), ""]
-        meta = [f"- 공급자: {t['provider']}",
+        meta = [f"- 작업자: {t['provider']}"
+                + (f" / 리뷰어: {t['reviewer']}" if t.get("reviewer") else ""),
                 f"- 워크스페이스: {t['workspace']}",
                 f"- 재시도: transient {t['transient_retries']}"
                 f" / 리뷰 반려 {t.get('review_retries', 0)}"]
@@ -623,7 +624,9 @@ class TelegramMessenger:
         for t in kids:
             crit = f" · 완료: {_preview(t['done_criteria'], 60)}" \
                 if t["done_criteria"] else ""
-            lines.append(f"{t['plan_seq']}. (#{t['id']})"
+            crew = t["provider"] + (f"→{t['reviewer']}" if t.get("reviewer")
+                                    else "")
+            lines.append(f"{t['plan_seq']}. (#{t['id']}) [{crew}]"
                          f" {_preview(t['prompt'], 100)}{crit}")
         lines.append("전문은 첨부 문서(또는 /show <id>). 제외는 승인 전 /cancel <id>."
                      "\n이 메시지에 답장하면 수정지시·질문 — 플래너가 계획을 다듬는다")
@@ -644,7 +647,10 @@ class TelegramMessenger:
         if goal:
             lines += [f"**목표**: {goal}", ""]
         for t in kids:
-            lines += [f"## {t['plan_seq']}. Task #{t['id']} [{t['provider']}]",
+            crew = f"작업 {t['provider']}"
+            if t.get("reviewer"):
+                crew += f" / 리뷰 {t['reviewer']}"
+            lines += [f"## {t['plan_seq']}. Task #{t['id']} [{crew}]",
                       "", t["prompt"], ""]
             if t["done_criteria"]:
                 lines += [f"**완료 조건**: {t['done_criteria']}", ""]

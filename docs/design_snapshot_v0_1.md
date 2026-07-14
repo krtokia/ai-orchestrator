@@ -754,10 +754,18 @@ NEEDS_INPUT 왕복은 라운드 수 제한 없이 현행 그대로 재사용한�
 {
   "goal": "<한 줄 목표 요약>",
   "tasks": [
-    {"prompt": "<구현 지시>", "done_criteria": "<완료 조건>", "provider": null}
+    {"prompt": "<구현 지시>", "done_criteria": "<완료 조건>",
+     "provider": null, "reviewer": null}
   ]
 }
 ```
+
+**작업자·리뷰어 명시 (2026-07-14 확장, 사용자 지시)**: 플래너가 Task 성격에 맞춰
+작업자(provider)와 리뷰어(reviewer)를 Task별로 지정한다. 프로토콜 지침: 모델별
+강점 기준으로 배정하되, 공급자가 둘 이상이면 **리뷰어는 작업자와 다른 모델**을
+선호(교차 리뷰 — 자기 검토의 맹점 회피). null이면 설정 기본값
+(`reviewer.provider`, 기본 codex — /add 단발 Task도 교차 리뷰가 기본이 되도록).
+계획 푸시·전문 문서에 `[작업자→리뷰어]`로 노출되어 승인 판단에 포함된다.
 
 - 경로는 Run이 아니라 **Task 단위로 고정** (`var/runs/plan-task-{id:03d}.json`) —
   인터뷰 왕복 동안 경로가 흔들리지 않는다
@@ -770,7 +778,8 @@ NEEDS_INPUT 왕복은 라운드 수 제한 없이 현행 그대로 재사용한�
 ### 스키마 변경
 
 - tasks에 `kind TEXT`('work'|'plan'), `plan_id INTEGER`(플랜 Task의 id),
-  `plan_seq INTEGER`, `done_criteria TEXT` 추가
+  `plan_seq INTEGER`, `done_criteria TEXT`, `reviewer TEXT`(Task별 리뷰어,
+  NULL=설정 기본값) 추가
 - 체인 승격은 `complete()` 안에서 결정적으로: DONE 전이 시 같은 plan_id의 다음 seq PROPOSED → READY.
   CANCELLED(승인 전 개별 제외)는 건너뛰고, 그 외 상태를 만나면 승격하지 않는다
 

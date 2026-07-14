@@ -62,13 +62,17 @@ Format:
   {{"goal": "<one-line goal summary>",
    "tasks": [{{"prompt": "<full self-contained instruction for an implementer AI>",
              "done_criteria": "<how to verify this task is complete>",
-             "provider": null}}]}}
+             "provider": null, "reviewer": null}}]}}
 Rules:
 - 1 to 10 tasks, ordered. They run strictly one after another; task N+1 starts
   only after task N is merged. Split so each task is independently mergeable.
 - Each "prompt" must be self-contained: the implementer AI sees ONLY that text
   plus the repository — not this conversation. Include every decision made here.
-- "provider" is null (default) or one of: {providers}.
+- "provider" is the implementer agent, "reviewer" reviews its diff. Each is null
+  (orchestrator default) or one of: {providers}. Assign per task based on each
+  model's strengths and the task's nature. Whenever more than one provider is
+  available, prefer a reviewer DIFFERENT from the provider — cross-review by a
+  different model catches blind spots that self-review misses.
 Write the plan file BEFORE the status file. Then report TASK_DONE as instructed
 by the ORCHESTRATOR PROTOCOL (summary = one-line plan overview).
 

@@ -68,6 +68,8 @@ MVP 단순화: 직접 추가한 Task는 곧바로 READY(PROPOSED는 플래너 �
 
 **자동 완료** (`/auto on|off`, 기본 off): 켜면 리뷰어 APPROVE 시 사람 버튼 없이 complete(머지+체인 승격)까지 자동 — 계획 승인 한 번으로 체인 전체가 무인 완주된다. 토글은 DB `settings`에 저장되어 **재시작 없이** 데몬에 반영(판단 시점마다 조회). 실패(충돌 등) 시 REVIEW 유지 + `🤖⚠️` 푸시로 사람 폴백, REJECT/판정 불능은 자동 대상 아님. 자동 완료된 Task의 권고 푸시엔 죽은 완료 버튼을 내보내지 않는다.
 
+**작업자·리뷰어 배정** (§14 확장): 계획의 Task마다 플래너가 **작업자(provider)와 리뷰어(reviewer)를 명시**한다 — 모델 강점 기준 배정 + 공급자가 둘 이상이면 리뷰어는 작업자와 **다른 모델 선호**(교차 리뷰, 프로토콜 지시). 계획 푸시·전문 문서에 `[작업자→리뷰어]`로 노출. 리뷰 실행 우선순위: Task별 reviewer > `reviewer.provider`(기본 **codex** — claude 구현·codex 리뷰 교차가 기본) > default_provider.
+
 **리뷰어 에이전트** (오퍼레이터 AI 첫 조각, `orc/review.py`): git workspace Task가 REVIEW에 도달하면 데몬이 읽기 전용 리뷰어를 스폰 — diff·요구사항 검토 후 `review.json`에 APPROVE/REJECT + 소견 + 문제 목록을 보고하면 텔레그램으로 권고 푸시(승인 권고엔 완료 버튼). **최종 승인은 여전히 사람**. 판정 파일 원칙은 봉투와 동일(파일만 파싱, 불량이면 UNKNOWN), 읽기 전용 계약 위반(트리 오염·브랜치 이탈)은 주차 불변식 기준으로 결정적 원복 후 issues에 기록. 리뷰 실패는 흐름을 막지 않는다. 설정: `reviewer.enabled/provider/timeout_s`.
 
 ## 진행 현황과 다음 작업

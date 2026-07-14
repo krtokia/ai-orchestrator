@@ -205,7 +205,8 @@ class Daemon:
         if not gitspace.is_git_repo(Path(task["workspace"])):
             return  # diff 기반 리뷰는 git workspace 한정
         task_id = task["id"]
-        provider = self.cfg.reviewer.get("provider") or self.cfg.default_provider
+        provider = (task.get("reviewer") or self.cfg.reviewer.get("provider")
+                    or self.cfg.default_provider)
         self._log(f"task {task_id}: 리뷰어 실행 ({provider})")
         try:
             from .review import run_review

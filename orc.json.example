@@ -5,11 +5,21 @@
   "permission_mode": "bypass",
   "timeout_s": 1800,
   "providers": {
-    "claude": {"bin": "claude", "model": null},
-    "codex": {"bin": "codex", "model": null}
+    "claude": {
+      "bin": "claude",
+      "model": null
+    },
+    "codex": {
+      "bin": "codex",
+      "model": null
+    }
   },
   "user_language": "Korean",
-  "reviewer": {"enabled": true, "provider": "claude", "timeout_s": 300},
+  "reviewer": {
+    "enabled": true,
+    "provider": "codex",
+    "timeout_s": 300
+  },
   "workspaces": {},
   "workspace_root": "~/orc-workspaces",
   "telegram": {

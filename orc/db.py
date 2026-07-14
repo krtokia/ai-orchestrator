@@ -41,6 +41,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     plan_id INTEGER,              -- 이 Task를 만든 플랜 Task의 id (체인 소속)
     plan_seq INTEGER,             -- 체인 내 순서 (1부터, 선형 의존성)
     done_criteria TEXT,           -- 완료 조건 자유 텍스트 (구현 프롬프트·리뷰에 병합)
+    reviewer TEXT,                -- Task별 리뷰어 공급자 (NULL이면 설정 기본값, §14 확장)
     review_retries INTEGER NOT NULL DEFAULT 0,  -- 리뷰 반려 자동 재작업 횟수 (§16-A)
     feedback TEXT,                -- 미소비 리뷰 반려 사유 (다음 Run에 전달 후 해제)
     replan_of INTEGER,            -- 재계획 플랜: 대체하는 원 플랜 Task id (§16-B)
@@ -109,6 +110,7 @@ MIGRATIONS = [
      "ALTER TABLE tasks ADD COLUMN review_retries INTEGER NOT NULL DEFAULT 0"),
     ("tasks", "feedback", "ALTER TABLE tasks ADD COLUMN feedback TEXT"),
     ("tasks", "replan_of", "ALTER TABLE tasks ADD COLUMN replan_of INTEGER"),
+    ("tasks", "reviewer", "ALTER TABLE tasks ADD COLUMN reviewer TEXT"),
 ]
 
 
@@ -231,12 +233,13 @@ class Db:
         child_ids = []
         for seq, item in enumerate(items, 1):
             cur = self.conn.execute(
-                "INSERT INTO tasks (prompt, workspace, provider, state,"
-                " created_by, base_branch, kind, plan_id, plan_seq,"
+                "INSERT INTO tasks (prompt, workspace, provider, reviewer,"
+                " state, created_by, base_branch, kind, plan_id, plan_seq,"
                 " done_criteria, created_at, updated_at)"
-                " VALUES (?, ?, ?, 'PROPOSED', 'PLANNER', ?, 'work', ?, ?, ?, ?, ?)",
+                " VALUES (?, ?, ?, ?, 'PROPOSED', 'PLANNER', ?, 'work', ?, ?, ?, ?, ?)",
                 (item["prompt"], plan_task["workspace"],
                  item.get("provider") or plan_task["provider"],
+                 item.get("reviewer"),
                  plan_task["base_branch"], plan_task["id"], seq,
                  item.get("done_criteria") or None, now, now))
             child_ids.append(cur.lastrowid)
