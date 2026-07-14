@@ -409,13 +409,19 @@ class Db:
         return cur.lastrowid
 
     def recent_chat(self, n: int = 20) -> list[dict]:
+        """주입용 최근 대화 — /newop이 그은 선(epoch) 이후만 읽는다."""
+        epoch = int(self.get_setting("operator_epoch") or 0)
         rows = self.conn.execute(
-            "SELECT * FROM operator_chat ORDER BY id DESC LIMIT ?", (n,))
+            "SELECT * FROM operator_chat WHERE id > ? ORDER BY id DESC LIMIT ?",
+            (epoch, n))
         return [dict(r) for r in reversed(rows.fetchall())]
 
     def reset_operator(self) -> None:
-        """/newop — 세션·이력 폐기, 새 출발 (§18 수동 리셋)."""
-        self.conn.execute("DELETE FROM operator_chat")
+        """/newop — 세션 폐기 + 대화에 선 긋기. 기록은 지우지 않는다 (§18):
+        선 이전 수다는 주입에서 빠질 뿐 보존된다 — 장차 지식 저장소(§6)의 원천."""
+        row = self.conn.execute(
+            "SELECT COALESCE(MAX(id), 0) m FROM operator_chat").fetchone()
+        self.set_setting("operator_epoch", str(row["m"]))
         self.conn.execute("DELETE FROM settings WHERE key IN"
                           " ('operator_session_id', 'operator_turns')")
         self.conn.commit()

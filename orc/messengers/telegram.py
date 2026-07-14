@@ -429,7 +429,8 @@ class TelegramMessenger:
                 return self._cmd_auto(args[0].lower() if args else None)
             if cmd == "/newop":
                 self.db.reset_operator()
-                return "오퍼레이터 초기화 — 세션·대화 이력을 비웠다. 새 출발"
+                return ("오퍼레이터 초기화 — 새 세션으로 새 출발."
+                        " 이전 수다는 기억에서 내렸고 기록으로는 보존된다")
             if cmd == "/op":
                 return self._cmd_op(args[0].lower() if args else None)
             if cmd == "/approve" and len(args) == 1:
