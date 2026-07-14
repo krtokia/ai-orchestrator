@@ -4,6 +4,20 @@ CLI AI 에이전트(Claude Code, Codex CLI, …)를 오케스트레이션하는 
 
 ## 현재 상태: MVP-1 (데몬 + Task 큐 + 단일 Run 수직 슬라이스)
 
+**일상 운영은 justfile로** (`just`만 치면 목록):
+
+```bash
+just up        # 데몬+어댑터 상주 시작 (detached, 이미 떠 있으면 건너뜀)
+just restart   # 코드 반영 재시작 (소프트 스톱 → 재기동)
+just status    # 프로세스 + 미종결 Task 목록
+just logs      # 로그 따라가기
+just plan <워크스페이스경로> "목표+컨텍스트"
+```
+
+(설치: `just`가 없으면 ~/.local/bin에 [프리빌드 바이너리](https://github.com/casey/just/releases) — 현재 환경엔 설치돼 있음)
+
+원시 명령 (justfile이 감싸는 것들):
+
 ```bash
 # 데몬 (복구 + READY 큐 자동 처리)
 python3 -m orc daemon [--poll 2] [--once] [--recover-only]
@@ -25,7 +39,9 @@ python3 -m orc show <run_id>
 ORC_TELEGRAM_TOKEN="<BotFather 토큰>" python3 -m orc telegram
 ```
 
-현재 데몬·어댑터는 detached로 상주 중 (`setsid nohup ... &`, 로그: `var/daemon.log`, `var/telegram.log`). 재시작: `pgrep -f "^python3 -m orc daemon"`(앵커 필수 — 따옴표 없는 pkill은 자기 셸을 잡는다)로 PID 찾아 SIGTERM 후 재기동. 코드 수정은 재시작해야 반영된다.
+현재 데몬·어댑터는 detached로 상주 중 (로그: `var/daemon.log`, `var/telegram.log`). 재시작은 `just restart` (내부적으로 `pgrep -f "^python3 -m orc"` 앵커로 SIGTERM 후 재기동 — 따옴표 없는 pkill은 자기 셸을 잡으니 주의). 코드 수정은 재시작해야 반영된다.
+
+어댑터는 시작 시 **텔레그램 명령 메뉴를 자동 등록**(setMyCommands)한다 — 폰에서 `/`만 누르면 전체 명령이 설명과 함께 자동완성으로 뜬다.
 
 검증된 흐름 (실제 spawn e2e):
 - READY → RUNNING → REVIEW → DONE (양 공급자 SUCCEEDED)

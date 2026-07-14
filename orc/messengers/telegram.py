@@ -50,6 +50,24 @@ HELP = """orc 원격 명령:
 선택지 버튼은 단일 선택 — 탭하면 그 값으로 확정된다.
 자유 답변은 질문 메시지에 **답장**하면 된다 (/answer 없이)."""
 
+# setMyCommands 등록분 — 채팅창에서 '/'만 치면 메뉴로 뜬다 (자주 쓰는 순)
+BOT_COMMANDS = [
+    ("plan", "계획 세우기: /plan <워크스페이스> <목표+컨텍스트>"),
+    ("add", "Task 투입: /add <워크스페이스> <프롬프트>"),
+    ("list", "Task 목록 (뒤에 상태 필터 가능: /list BLOCKED)"),
+    ("show", "Task 상세 + 열린 질문: /show <id>"),
+    ("approve", "계획 전체 승인: /approve <플랜id>"),
+    ("auto", "자동 완료 토글: /auto on | off (없으면 상태 조회)"),
+    ("complete", "완료 처리(+머지): /complete <id>"),
+    ("answer", "질문 답변(답장이 더 편함): /answer <id> <질문id> <내용>"),
+    ("cancel", "Task 취소/계획 개별 제외: /cancel <id>"),
+    ("unblock", "차단 해제 재시도: /unblock <id>"),
+    ("release", "RUNNING 잔류 복구: /release <id>"),
+    ("ws", "워크스페이스 목록"),
+    ("newws", "워크스페이스 생성: /newws <이름>"),
+    ("help", "전체 명령 설명"),
+]
+
 BLOCK_HINTS = {
     "NEEDS_INPUT": "질문에 답하면 데몬이 같은 세션으로 재개한다",
     "TRANSIENT_RETRY_EXHAUSTED": "재시도 상한 초과. /unblock {id} 으로 재시도",
@@ -162,6 +180,7 @@ class TelegramMessenger:
         me = self.api("getMe")
         self._log(f"어댑터 시작 (bot @{me.get('username')}, poll {self.poll_timeout}s,"
                   f" chat 화이트리스트 {self.chat_ids or '없음'})")
+        self._register_commands()
         if not self.chat_ids:
             self._log("설정 모드: chat_ids가 비어 있다. 봇에게 아무 메시지나 보내면"
                       " 콘솔에 chat id가 찍힌다 → orc.json telegram.chat_ids에 추가")
@@ -177,6 +196,17 @@ class TelegramMessenger:
                 self._log(f"통신 오류 (재시도): {e}")
                 time.sleep(3)
         self._log("어댑터 종료")
+
+    def _register_commands(self) -> None:
+        """명령 메뉴 등록 — 채팅창에서 '/'만 눌러도 자동완성 메뉴가 뜬다.
+        실패해도 어댑터 동작에는 지장 없다 (메뉴는 편의 기능)."""
+        try:
+            self.api("setMyCommands",
+                     commands=[{"command": c, "description": d[:256]}
+                               for c, d in BOT_COMMANDS])
+            self._log(f"명령 메뉴 등록 ({len(BOT_COMMANDS)}개)")
+        except (TelegramError, urllib.error.URLError, OSError) as e:
+            self._log(f"명령 메뉴 등록 실패 (무시): {e}")
 
     def poll_updates(self) -> None:
         updates = self.api("getUpdates", offset=self.offset,
