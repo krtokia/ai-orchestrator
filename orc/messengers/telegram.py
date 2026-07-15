@@ -860,7 +860,7 @@ class TelegramMessenger:
         ids = payload.get("task_ids") or []
         kids = [self.db.get_task(i) for i in ids] if ids else \
             [t for t in self.db.plan_children(plan_id) if t["state"] == "PROPOSED"]
-        lines = [f"📋 계획 제안 (플랜 Task {plan_id})"]
+        lines = [f"📋 계획 제안 (플랜 #{plan_id})"]
         if goal:
             lines.append(f"목표: {_preview(goal, 150)}")
         for t in kids:
@@ -870,33 +870,44 @@ class TelegramMessenger:
                                           if t.get("reviewer") else "")
             lines.append(f"{t['plan_seq']}. (#{t['id']}) [{crew}]"
                          f" {_preview(t['prompt'], 100)}{crit}")
+        # placeholder(<id>) 대신 실제 Task id를 채운다 (승인은 아래 버튼 — 플랜 id는
+        # 칠 일 없음, /show·/cancel은 위 각 항목의 #번호). [[user-collab-style]]
+        cids = [t["id"] for t in kids]
         lines.append(SEP)
-        lines.append("📎 전문 첨부 · /show <id> — /cancel <id> 로 승인 전 제외")
+        if len(cids) == 1:
+            lines.append(f"📎 상세 /show {cids[0]} · 승인 전 제외 /cancel {cids[0]}")
+        else:
+            hint = ", ".join(str(i) for i in cids)
+            lines.append(f"📎 항목별 상세 /show <#> · 승인 전 제외 /cancel <#>"
+                         f"  (# = 위 항목 번호: {hint})")
         lines.append("✏️ 이 메시지에 답장 = 수정지시·질문 (플래너가 다듬음)")
         self.send("\n".join(lines),
                   buttons=[[{"text": "전체 승인 — 실행 시작",
                              "callback_data": f"pln:{plan_id}"}]])
         try:
-            self.send_document(f"plan-{plan_id}.md",
+            self.send_document(f"plan-{plan_id}.txt",
                                self._plan_doc(plan_id, goal, kids).encode(),
-                               caption=f"계획 전문 — 플랜 Task {plan_id}")
+                               caption=f"계획 전문 — 플랜 #{plan_id}")
         except (TelegramError, urllib.error.URLError, OSError) as e:
             self._log(f"계획 문서 전송 실패 (요약은 전송됨): {e}")
         self._log(f"푸시: plan {plan_id} 계획 제안 (+전문 문서)")
 
     @staticmethod
     def _plan_doc(plan_id: int, goal: str, kids: list[dict]) -> str:
-        lines = [f"# 계획 전문 — 플랜 Task {plan_id}", ""]
+        # 평문(.txt) — 폰의 마크다운 뷰어가 #/** 를 화려하게 렌더/깨뜨리는 걸 피한다.
+        title = f"계획 전문 — 플랜 #{plan_id}"
+        lines = [title, "=" * 40, ""]
         if goal:
-            lines += [f"**목표**: {goal}", ""]
+            lines += [f"목표: {goal}", ""]
         for t in kids:
             crew = f"작업 {models.task_spec(t)}"
             if t.get("reviewer"):
                 crew += f" / 리뷰 {t['reviewer']}"
-            lines += [f"## {t['plan_seq']}. Task #{t['id']} [{crew}]",
-                      "", t["prompt"], ""]
+            lines += ["─" * 40,
+                      f"{t['plan_seq']}. Task #{t['id']}   [{crew}]",
+                      "─" * 40, "", t["prompt"], ""]
             if t["done_criteria"]:
-                lines += [f"**완료 조건**: {t['done_criteria']}", ""]
+                lines += [f"완료 조건: {t['done_criteria']}", ""]
         return "\n".join(lines)
 
     def _push_verdict(self, task_id: int, head: str, payload: dict) -> None:
@@ -944,7 +955,7 @@ class TelegramMessenger:
         if issues:
             try:
                 self.send_document(
-                    f"review-{task_id}.md",
+                    f"review-{task_id}.txt",
                     self._review_doc(task_id, task, verdict, provider,
                                      summary, issues).encode(),
                     caption=f"리뷰 전문 — Task {task_id}")
@@ -955,16 +966,17 @@ class TelegramMessenger:
     @staticmethod
     def _review_doc(task_id: int, task: dict, verdict: str, provider: str,
                     summary: str, issues: list) -> str:
+        # 평문(.txt) — 폰 마크다운 뷰어 렌더 깨짐 방지 (계획 전문과 동일 방침)
         icon = {"APPROVE": "✅", "REJECT": "❌"}.get(verdict, "⚠️")
-        lines = [f"# 리뷰 전문 — Task #{task_id} {icon} {verdict}", "",
-                 f"**리뷰어**: {provider}", ""]
+        title = f"리뷰 전문 — Task #{task_id} {icon} {verdict}"
+        lines = [title, "=" * 40, f"리뷰어: {provider}", ""]
         prompt = (task or {}).get("prompt") or ""
         if prompt:
-            lines += ["**대상 Task**:", "", prompt, ""]
+            lines += ["[대상 Task]", prompt, ""]
         if summary:
-            lines += ["## 소견", "", summary, ""]
+            lines += ["[소견]", summary, ""]
         if issues:
-            lines += ["## 지적 사항", ""]
+            lines += ["[지적 사항]"]
             lines += [f"{i}. {issue}" for i, issue in enumerate(issues, 1)]
             lines.append("")
         return "\n".join(lines)
