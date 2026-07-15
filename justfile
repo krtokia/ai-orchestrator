@@ -12,11 +12,14 @@ up:
     @pgrep -f "^python3 -m orc telegram" > /dev/null && echo "어댑터 이미 실행 중" || \
         (setsid nohup python3 -m orc telegram >> var/telegram.log 2>&1 < /dev/null & echo "어댑터 시작")
 
-# 상주 프로세스 소프트 스톱 (현재 Run/틱 완료 후 종료 대기)
-down:
+# 상주 프로세스 소프트 스톱 → 그레이스(현재 Run/틱 완료 대기) 후 안 죽으면 SIGKILL.
+# 반드시 "사라짐"을 보장해야 restart의 up이 스킵 없이 새로 뜬다 (레이스 방지).
+# SIGKILL로 끊긴 Run은 다음 시작 시 복구(INTERRUPTED→READY→세션 resume)가 이어받는다.
+down grace="120":
     @pkill -TERM -f "^python3 -m orc" || echo "떠 있는 orc 프로세스 없음"
-    @for i in $(seq 1 30); do pgrep -f "^python3 -m orc" > /dev/null || break; sleep 1; done
-    @pgrep -af "^python3 -m orc" && echo "아직 종료 중 — just status로 확인" || echo "전부 종료됨"
+    @for i in $(seq 1 {{grace}}); do pgrep -f "^python3 -m orc" > /dev/null || break; sleep 1; done
+    @pgrep -f "^python3 -m orc" > /dev/null && { echo "그레이스({{grace}}s) 초과 — SIGKILL로 강제 종료"; pkill -KILL -f "^python3 -m orc"; for i in $(seq 1 5); do pgrep -f "^python3 -m orc" > /dev/null || break; sleep 1; done; } || true
+    @pgrep -af "^python3 -m orc" && echo "⚠️ 아직 남음 — just status로 확인" || echo "전부 종료됨"
 
 # 재시작 (코드 반영은 이걸로)
 restart: down up
