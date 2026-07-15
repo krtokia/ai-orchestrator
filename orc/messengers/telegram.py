@@ -155,6 +155,7 @@ class TelegramMessenger:
         self.stop_requested = False
         self._lock_file = None
         self._live = None   # 실행 중 라이브 인디케이터: {task_id, msgs:{chat:mid}, text}
+        self._review_live = {}  # 리뷰 중 임시 인디케이터(무음): task_id -> {chat:mid}
 
     # --- 락/시그널 (데몬과 같은 패턴) ---
 
@@ -269,6 +270,8 @@ class TelegramMessenger:
                 self._log(f"통신 오류 (재시도): {e}")
                 time.sleep(3)
         self._clear_live()   # 종료 시 라이브 인디케이터 정리 (남으면 스테일)
+        for tid in list(self._review_live):
+            self._review_live_clear(tid)
         self._log("어댑터 종료")
 
     def _register_commands(self) -> None:
@@ -864,6 +867,20 @@ class TelegramMessenger:
                 pass
         self._live["text"] = text
 
+    def _review_live_start(self, task_id: int) -> None:
+        """리뷰 중 임시 인디케이터(무음) — 판정 푸시가 오면 지워진다."""
+        msgs = self._send_capture(f"🔍 Task {task_id} 리뷰 중 — 권고가 곧 도착한다")
+        if msgs:
+            self._review_live[task_id] = msgs
+
+    def _review_live_clear(self, task_id: int) -> None:
+        msgs = self._review_live.pop(task_id, None)
+        for cid, mid in (msgs or {}).items():
+            try:
+                self.api("deleteMessage", chat_id=cid, message_id=mid)
+            except (TelegramError, urllib.error.URLError, OSError):
+                pass
+
     def _clear_live(self) -> None:
         if not self._live:
             return
@@ -928,8 +945,10 @@ class TelegramMessenger:
             reviewing = (self.cfg.reviewer.get("enabled")
                          and gitspace.is_git_repo(Path(task["workspace"])))
             if reviewing:
-                self.send(f"✅ {head}\n구현 완료 → REVIEW.{report}"
-                          f"\n🔍 리뷰어 검토 중 — 권고가 곧 도착한다.")
+                # 구현 완료(전이)는 울리는 메시지, "리뷰 중"은 별도 무음 임시
+                # 인디케이터로 분리 — 판정이 오면 지워진다 (버즈 안 늘림).
+                self.send(f"✅ {head}\n구현 완료 → REVIEW.{report}")
+                self._review_live_start(task_id)
             else:
                 self.send(f"✅ {head}\n구현 완료 → REVIEW.{report}"
                           f"\n결과 확인 후 완료 처리하세요.",
@@ -1005,6 +1024,7 @@ class TelegramMessenger:
     def _push_verdict(self, task_id: int, head: str, payload: dict) -> None:
         """리뷰 권고 푸시: 앞 몇 줄(판정·소견) + 구분선 + 메타, 긴 지적 사항은
         채팅을 채우지 않고 전문 md로 첨부 (계획 제안과 동일 형식, §17-A)."""
+        self._review_live_clear(task_id)   # 리뷰 중 임시 인디케이터 제거
         verdict = payload.get("verdict")
         summary = payload.get("summary") or ""
         issues = payload.get("issues") or []
