@@ -86,22 +86,23 @@ BOT_COMMANDS = [
 
 BLOCK_HINTS = {
     "NEEDS_INPUT": "질문에 답하면 데몬이 같은 세션으로 재개한다",
-    "TRANSIENT_RETRY_EXHAUSTED": "재시도 상한 초과. /unblock {id} 으로 재시도",
-    "SEMANTIC_FAILURE": "에이전트가 실패를 보고. /show {id} 확인 후"
-                        " /unblock {id} 재시도 또는 /cancel {id}",
+    "TRANSIENT_RETRY_EXHAUSTED": "재시도 상한 초과. /unblock_{id} 으로 재시도",
+    "SEMANTIC_FAILURE": "에이전트가 실패를 보고. /show_{id} 확인 후"
+                        " /unblock_{id} 재시도 또는 /cancel_{id}",
     "WORKSPACE_VIOLATION": "브랜치 이탈 — 자동 복구 금지."
-                           " 워크스페이스를 직접 수습한 뒤 /unblock {id}",
-    "PARK_FAILED": "주차 실패 — 워크스페이스를 직접 수습한 뒤 /unblock {id}",
-    "RESULT_ENVELOPE_MISSING": "결과 보고 누락. /show {id} 확인 후 /unblock {id}",
-    "PLAN_MISSING": "계획 파일(plan.json) 누락/불량. /unblock {id} 하면"
-                    " 같은 세션에서 다시 쓴다",
-    "PRECONDITION_FAILED": "실행 전제 실패(더티 트리 등). 수습 후 /unblock {id}",
-    "EXECUTOR_ERROR": "실행기 내부 오류. 데몬 로그 확인 후 /unblock {id}",
+                           " 워크스페이스를 직접 수습한 뒤 /unblock_{id}",
+    "PARK_FAILED": "주차 실패 — 워크스페이스를 직접 수습한 뒤 /unblock_{id}",
+    "RESULT_ENVELOPE_MISSING": "결과 보고 누락. /show_{id} 확인 후 /unblock_{id}",
+    "PLAN_MISSING": "계획 파일(plan.json)을 안 썼다. /show_{id} 로 확인 —"
+                    " /unblock_{id} 재시도 또는 /cancel_{id}",
+    "PRECONDITION_FAILED": "실행 전제 실패(더티 트리 등). 수습 후 /unblock_{id}",
+    "EXECUTOR_ERROR": "실행기 내부 오류. 데몬 로그 확인 후 /unblock_{id}",
 }
 
-# 원인(summary/로그 에러 발췌)을 함께 보여줄 실패류 사유 — 봉투 없는 실패도 포함
+# 원인(summary/로그 에러 발췌)을 함께 보여줄 실패류 사유 — 봉투 없는 실패·
+# PLAN_MISSING(플래너가 계획 대신 딴짓한 경우 그 summary가 드러난다) 포함
 DIAG_REASONS = {"SEMANTIC_FAILURE", "RESULT_ENVELOPE_MISSING",
-                "TRANSIENT_RETRY_EXHAUSTED", "EXECUTOR_ERROR"}
+                "TRANSIENT_RETRY_EXHAUSTED", "EXECUTOR_ERROR", "PLAN_MISSING"}
 
 
 class TelegramError(Exception):
@@ -570,11 +571,12 @@ class TelegramMessenger:
         policies.d/*.md(플래너 주입)가 담당한다."""
         if arg in ("on", "off"):
             self.db.set_setting("spec_first", arg)
-            return ("🔒 spec-first ON — 이제 구현 요청(/add·자유 대화)은 곧장"
-                    " 구현하지 않고 계획(명세) 제안 → 승인 뒤에 실행한다."
-                    " 끄기: /policy off" if arg == "on"
-                    else "spec-first OFF — 명확한 요청은 바로 구현한다"
-                    " (모호하면 오퍼레이터가 계획/되묻기로 판단)")
+            return ("🔒 spec-first ON — **자연어**로 던진 구현 요청은 곧장 구현하지"
+                    " 않고 계획(명세) 제안 → 승인 뒤 실행한다. 명시 명령 /add 는"
+                    " 탈출구(그냥 태스크), /plan 은 계획. 끄기: /policy off"
+                    if arg == "on"
+                    else "spec-first OFF — 자연어 요청도 오퍼레이터 판단대로"
+                    " (명확하면 바로, 모호하면 계획/되묻기)")
         on = policies.spec_first_on(self.cfg, self.db)
         v = self.db.get_setting("spec_first")
         src = "토글" if v is not None else "설정 기본값"
@@ -631,15 +633,13 @@ class TelegramMessenger:
         workspace = Path(self.workspaces[name])
         if not workspace.is_dir():
             return f"워크스페이스 경로가 없다: {workspace}"
-        kind, rest, provider, model, coerced = \
-            self._spec_first_gate(kind, rest, provider, model)
+        # 명시 명령(/add·/plan)은 spec-first 코어션 밖 — 탈출구 (§20). 명령을 직접
+        # 친 건 의도가 확실하다는 신호. spec-first는 자연어(오퍼레이터)에만 건다.
         task_id = tasks.add(self.db, rest, workspace, provider, kind=kind,
                             model=model)
-        head = ("🔒 spec-first ON — 구현 직행 대신 계획으로 전환.\n" if coerced
-                else "")
         note = ("\n플래너가 요구사항을 인터뷰한 뒤 계획을 제안한다"
                 if kind == "plan" else "")
-        return (f"{head}Task {task_id} READY [{models.spec_str(provider, model)}]"
+        return (f"Task {task_id} READY [{models.spec_str(provider, model)}]"
                 f" → {name}\n데몬이 곧 집어간다{note}")
 
     def _persist_workspace(self, name: str, path: str) -> bool:
