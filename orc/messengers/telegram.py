@@ -467,7 +467,16 @@ class TelegramMessenger:
 
     def dispatch_command(self, text: str) -> str:
         parts = text.split()
-        cmd, args = parts[0].split("@")[0].lower(), parts[1:]  # /list@bot 형태 지원
+        base = parts[0].split("@")[0].lower()  # /list@bot 형태 지원
+        args = parts[1:]
+        # 탭 가능한 명령 토큰: 텔레그램이 /토큰을 링크로 만들어 탭하면 그대로 전송한다.
+        # 공백은 안 되므로 밑줄로 id를 붙인 /cancel_14 → /cancel 14 로 푼다 (id 타이핑·
+        # 혼동 제거 — /list·계획 제안이 이 형식으로 렌더한다).
+        m = re.fullmatch(r"(/[a-z]+)_(\d+)", base)
+        if m and not args:
+            cmd, args = m.group(1), [m.group(2)]
+        else:
+            cmd = base
         try:
             if cmd in ("/start", "/help"):
                 return HELP
@@ -653,8 +662,21 @@ class TelegramMessenger:
                  + ("📋" if t["kind"] == "plan" else "")
                  + (f" p{t['plan_id']}·{t['plan_seq']}" if t["plan_id"] else "")
                  + f" [{models.task_spec(t)}] {_preview(t['prompt'], 40)}"
+                 + f"\n  ↳ {self._task_actions(t)}"
                  for t in rows]
         return "\n".join(lines)
+
+    @staticmethod
+    def _task_actions(t: dict) -> str:
+        """탭 가능한 명령 토큰(밑줄 형식) — 탭하면 그대로 전송돼 실행된다."""
+        acts = [f"/show_{t['id']}"]
+        if t["state"] not in ("DONE", "CANCELLED"):
+            acts.append(f"/cancel_{t['id']}")
+        if t["state"] == "REVIEW":
+            acts.append(f"/complete_{t['id']}")
+        if t["state"] == "BLOCKED":
+            acts.append(f"/unblock_{t['id']}")
+        return " · ".join(acts)
 
     def _cmd_show(self, task_id: int) -> str:
         """상태 한 줄은 채팅으로, 전문 상세는 md 문서 첨부로 (§17-A).
@@ -947,17 +969,10 @@ class TelegramMessenger:
                                           if t.get("reviewer") else "")
             lines.append(f"{t['plan_seq']}. (#{t['id']}) [{crew}]"
                          f" {_preview(t['prompt'], 100)}{crit}")
-        # placeholder(<id>) 대신 실제 Task id를 채운다 (승인은 아래 버튼 — 플랜 id는
-        # 칠 일 없음, /show·/cancel은 위 각 항목의 #번호). [[user-collab-style]]
-        cids = [t["id"] for t in kids]
+            # 탭 토큰: id 타이핑·혼동 없이 바로 실행 (승인은 아래 버튼). [[user-collab-style]]
+            lines.append(f"  ↳ /show_{t['id']} · 승인 전 제외 /cancel_{t['id']}")
         lines.append(SEP)
-        if len(cids) == 1:
-            lines.append(f"📎 상세 /show {cids[0]} · 승인 전 제외 /cancel {cids[0]}")
-        else:
-            hint = ", ".join(str(i) for i in cids)
-            lines.append(f"📎 항목별 상세 /show <#> · 승인 전 제외 /cancel <#>"
-                         f"  (# = 위 항목 번호: {hint})")
-        lines.append("✏️ 이 메시지에 답장 = 수정지시·질문 (플래너가 다듬음)")
+        lines.append("📎 전문 첨부 · ✏️ 이 메시지에 답장 = 수정지시·질문 (플래너가 다듬음)")
         self.send("\n".join(lines),
                   buttons=[[{"text": "전체 승인 — 실행 시작",
                              "callback_data": f"pln:{plan_id}"}]])
