@@ -30,7 +30,7 @@ will interview the user and propose a task chain for approval)
 - an instruction about an existing task → the matching action \
 (answer / approve / cancel / complete / unblock)
 
-CURRENT SYSTEM STATE:
+{spec_first_note}CURRENT SYSTEM STATE:
 {state}
 
 MODEL CATALOG (choices for add_task "provider"):
@@ -154,10 +154,18 @@ def run_operator(cfg: Config, db: Db, message: str, workspaces: dict,
             history_block = ("RECENT CONVERSATION (oldest first — you are"
                              " 'operator'):\n" + "\n".join(lines) + "\n\n")
 
+    from .policies import spec_first_on
+    spec_first_note = (
+        "NOTE: spec-first mode is ON — for ANY request to build, create, or"
+        " change something, use \"add_plan\" (never \"add_task\"). The system"
+        " produces a reviewable spec for the user to approve before any"
+        " implementation runs. (add_task would be forced into a plan anyway.)\n\n"
+        if spec_first_on(cfg, db) else "")
     protocol = OPERATOR_PROTOCOL.format(
         state=build_state(db, workspaces, auto_on),
         models=catalog(cfg.providers), usage=usage_snapshot(cfg, db),
-        history_block=history_block, message=message, out_path=out_path)
+        history_block=history_block, message=message, out_path=out_path,
+        spec_first_note=spec_first_note)
     if cfg.user_language:
         protocol += LANGUAGE_NOTE.format(language=cfg.user_language)
 

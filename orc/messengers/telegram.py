@@ -21,7 +21,7 @@ import urllib.request
 from datetime import datetime
 from pathlib import Path
 
-from .. import gitspace, models, tasks
+from .. import gitspace, models, policies, tasks
 from ..config import Config
 from ..db import Db
 
@@ -50,6 +50,8 @@ orc 원격 명령 (판단 없이 즉시 실행되는 직통 경로):
 /answer <id> <질문id> <내용> — 질문에 자유 답변
 /complete <id> — REVIEW → DONE (+base 브랜치로 클린 머지)
 /auto [on|off] — 리뷰어 APPROVE 시 자동 완료(머지·체인 진행) 토글
+/policy [on|off] — spec-first 토글. 켜면 구현 요청이 곧장 구현되지 않고
+  계획(기술·기능 명세) 제안 → 네 승인 뒤에 실행된다 (제약은 policies.d/*.md)
 /unblock <id> — BLOCKED → READY 재시도
 /release <id> — RUNNING 잔류 복구
 /cancel <id> — Task 취소 (계획 승인 전 개별 제외에도 사용)
@@ -66,6 +68,7 @@ BOT_COMMANDS = [
     ("show", "Task 상세 + 열린 질문: /show <id>"),
     ("approve", "계획 전체 승인: /approve <플랜id>"),
     ("auto", "자동 완료 토글: /auto on | off (없으면 상태 조회)"),
+    ("policy", "spec-first 토글: /policy on | off (구현 전 명세·승인 강제)"),
     ("complete", "완료 처리(+머지): /complete <id>"),
     ("answer", "질문 답변(답장이 더 편함): /answer <id> <질문id> <내용>"),
     ("cancel", "Task 취소/계획 개별 제외: /cancel <id>"),
@@ -343,6 +346,19 @@ class TelegramMessenger:
             return v == "on"
         return bool(self.cfg.reviewer.get("auto_complete"))
 
+    def _spec_first_gate(self, kind, prompt, provider, model):
+        """spec-first 하드 게이트 (§20): ON이면 구현 직행(work Task)을 계획으로
+        승격한다 — add_task = "지금 구현"이니 명세 승인 게이트 앞으로 돌린다.
+        사용자가 고른 구현 모델은 목표 텍스트로 넘겨 플래너가 배정하게 하고,
+        플래너 자신은 기본 provider로 돈다. (kind, prompt, provider, model,
+        coerced) 반환."""
+        if kind != "work" or not policies.spec_first_on(self.cfg, self.db):
+            return kind, prompt, provider, model, False
+        hint = ""
+        if model or provider != self.cfg.default_provider:
+            hint = f"\n\n(구현 담당 선호: {models.spec_str(provider, model)})"
+        return "plan", prompt + hint, self.cfg.default_provider, None, True
+
     def _run_action(self, a: dict) -> str:
         """즉시 실행 액션 (add_task/add_plan/answer) — 명령어와 동일 경로."""
         try:
@@ -363,10 +379,13 @@ class TelegramMessenger:
                 except ValueError as e:
                     return f"⚠️ 액션 무시 — {e}"
                 kind = "plan" if a["type"] == "add_plan" else "work"
+                kind, prompt, provider, model, coerced = \
+                    self._spec_first_gate(kind, prompt, provider, model)
                 task_id = tasks.add(self.db, prompt, workspace, provider,
                                     kind=kind, model=model)
                 label = "플랜" if kind == "plan" else "Task"
-                return (f"→ {label} {task_id} 투입"
+                prefix = "🔒 spec-first — 구현 직행 대신 계획으로. " if coerced else ""
+                return (f"{prefix}→ {label} {task_id} 투입"
                         f" [{models.spec_str(provider, model)}] ({name})")
             if a["type"] == "answer":
                 t = tasks.answer(self.db, int(a.get("task_id") or 0),
@@ -434,6 +453,8 @@ class TelegramMessenger:
                 return self._cmd_add(text, kind="plan")
             if cmd == "/auto":
                 return self._cmd_auto(args[0].lower() if args else None)
+            if cmd == "/policy":
+                return self._cmd_policy(args[0].lower() if args else None)
             if cmd == "/newop":
                 self.db.reset_operator()
                 return ("오퍼레이터 초기화 — 새 세션으로 새 출발."
@@ -503,6 +524,26 @@ class TelegramMessenger:
         src = "토글" if v is not None else "설정 기본값"
         return f"자동 완료: {cur} ({src}). 변경: /auto on | /auto off"
 
+    def _cmd_policy(self, arg: str | None) -> str:
+        """spec-first 게이트 토글 (§20). 없으면 상태 + 활성 정책 파일 목록.
+        게이트는 구현 직행(add_task)을 계획으로 돌리는 하드 규칙, 명세 내용은
+        policies.d/*.md(플래너 주입)가 담당한다."""
+        if arg in ("on", "off"):
+            self.db.set_setting("spec_first", arg)
+            return ("🔒 spec-first ON — 이제 구현 요청(/add·자유 대화)은 곧장"
+                    " 구현하지 않고 계획(명세) 제안 → 승인 뒤에 실행한다."
+                    " 끄기: /policy off" if arg == "on"
+                    else "spec-first OFF — 명확한 요청은 바로 구현한다"
+                    " (모호하면 오퍼레이터가 계획/되묻기로 판단)")
+        on = policies.spec_first_on(self.cfg, self.db)
+        v = self.db.get_setting("spec_first")
+        src = "토글" if v is not None else "설정 기본값"
+        files = policies.active_policy_names(self.cfg)
+        pol = ("활성 제약: " + ", ".join(files)) if files \
+            else "활성 제약 파일 없음 (policies.d/*.md 추가로 붙는다)"
+        return (f"spec-first: {'on' if on else 'off'} ({src})."
+                f" 변경: /policy on | /policy off\n{pol}")
+
     def _cmd_ws(self) -> str:
         if not self.workspaces:
             return ("등록된 워크스페이스 없음. /newws <이름> 으로 만들거나"
@@ -550,11 +591,15 @@ class TelegramMessenger:
         workspace = Path(self.workspaces[name])
         if not workspace.is_dir():
             return f"워크스페이스 경로가 없다: {workspace}"
+        kind, rest, provider, model, coerced = \
+            self._spec_first_gate(kind, rest, provider, model)
         task_id = tasks.add(self.db, rest, workspace, provider, kind=kind,
                             model=model)
+        head = ("🔒 spec-first ON — 구현 직행 대신 계획으로 전환.\n" if coerced
+                else "")
         note = ("\n플래너가 요구사항을 인터뷰한 뒤 계획을 제안한다"
                 if kind == "plan" else "")
-        return (f"Task {task_id} READY [{models.spec_str(provider, model)}]"
+        return (f"{head}Task {task_id} READY [{models.spec_str(provider, model)}]"
                 f" → {name}\n데몬이 곧 집어간다{note}")
 
     def _persist_workspace(self, name: str, path: str) -> bool:

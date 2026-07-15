@@ -185,10 +185,13 @@ def _execute_with_continuity(cfg: Config, db: Db, task: dict, workspace: Path,
     extra = ""
     if task.get("kind") == "plan":
         # 배분 2단 (§19): 모델 카탈로그 + 잔여 한도 스냅샷을 플래너에게 주입
+        # 정책 계층 (§20): 활성 제약(policies.d/*.md)을 프로토콜에 주입
         from .models import catalog, usage_snapshot
+        from .policies import planner_block
         extra = PLAN_PROTOCOL.format(plan_path=plan_path(cfg, task_id),
                                      catalog=catalog(cfg.providers),
-                                     usage=usage_snapshot(cfg, db))
+                                     usage=usage_snapshot(cfg, db),
+                                     policies=planner_block(cfg))
 
     if answers:
         text = "\n".join(f"- {a['question_id'] or a['id']}: {a['question_text']}"

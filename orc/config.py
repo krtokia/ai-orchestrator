@@ -23,6 +23,10 @@ DEFAULTS = {
         "timeout_s": 90,                  # 대화 상대라 짧게
         "rotate_turns": 30,               # 세션 회전 주기 (오염 수명 상한)
     },
+    "policies": {                         # 정책 계층 (§20)
+        "dir": "policies.d",              # 제약 md 모음집 (플래너 프로토콜 주입)
+        "spec_first_default": False,      # spec-first 게이트 기본값 (런타임 /policy 우선)
+    },
     "workspaces": {},                     # 별명 → 경로 (텔레그램 /add용)
     "workspace_root": "~/orc-workspaces", # 텔레그램 /newws가 새 워크스페이스를 만들 위치
     "providers": {
@@ -54,6 +58,7 @@ class Config:
     user_language: str | None = None
     reviewer: dict = field(default_factory=dict)
     operator: dict = field(default_factory=dict)
+    policies: dict = field(default_factory=dict)
     providers: dict = field(default_factory=dict)
     telegram: dict = field(default_factory=dict)
     workspaces: dict = field(default_factory=dict)
@@ -84,6 +89,9 @@ def load_config(path: str | None) -> Config:
         operator = dict(DEFAULTS["operator"])
         operator.update(loaded.get("operator", {}))
         data["operator"] = operator
+        policies = dict(DEFAULTS["policies"])
+        policies.update(loaded.get("policies", {}))
+        data["policies"] = policies
     return Config(
         db_path=(base / data["db_path"]).resolve(),
         runs_dir=(base / data["runs_dir"]).resolve(),
@@ -94,6 +102,7 @@ def load_config(path: str | None) -> Config:
         user_language=data["user_language"],
         reviewer=data["reviewer"],
         operator=data["operator"],
+        policies=data["policies"],
         providers=data["providers"],
         telegram=data["telegram"],
         workspaces=data["workspaces"],

@@ -74,6 +74,8 @@ MVP 단순화: 직접 추가한 Task는 곧바로 READY(PROPOSED는 플래너 �
 
 **리뷰어 에이전트** (오퍼레이터 AI 첫 조각, `orc/review.py`): git workspace Task가 REVIEW에 도달하면 데몬이 읽기 전용 리뷰어를 스폰 — diff·요구사항 검토 후 `review.json`에 APPROVE/REJECT + 소견 + 문제 목록을 보고하면 텔레그램으로 권고 푸시(승인 권고엔 완료 버튼). **최종 승인은 여전히 사람**. 판정 파일 원칙은 봉투와 동일(파일만 파싱, 불량이면 UNKNOWN), 읽기 전용 계약 위반(트리 오염·브랜치 이탈)은 주차 불변식 기준으로 결정적 원복 후 issues에 기록. 리뷰 실패는 흐름을 막지 않는다. 설정: `reviewer.enabled/provider/timeout_s`.
 
+**정책 계층 + spec-first 모드** (§20, `orc/policies.py` — [설계 §20](docs/design_snapshot_v0_1.md)): `/policy on`이면 **구현 요청이 곧장 구현되지 않는다** — `/add`·오퍼레이터 add_task(=사용자 진입점의 "지금 구현")를 **결정적으로 계획으로 전환**해, 플래너가 기술·기능 명세를 인터뷰하고 **사람이 명세를 승인한 뒤에만** 실행된다("무엇을 만들지 미결정인데 AI가 스펙을 지어내 직행"하던 구멍 차단 — 규모≠명확도). 사용자가 고른 구현 모델은 목표 텍스트로 넘겨 플래너가 배정하고, 명시적 `/plan`은 무간섭. 명세에 **무엇이 들어가야 하는가**는 `policies.d/*.md`(usage.d·models.d 같은 드롭인 모음집)를 플래너 프로토콜에 주입해 정한다 — 기본 `spec-first.md`는 사용자가 편집, 끄기는 `disabled/`로 이동. 하드/소프트 분리(P-001): md는 명세 **내용**만, 실행 차단은 **기존 승인 게이트(결정적)**가. 토글은 DB `settings`(재시작 없이), 작업자 확장은 `active_policies(agent=)` 훅으로 설계에만 열어둠. 손테스트: [docs/manual-test-policy.md](docs/manual-test-policy.md)
+
 ## 진행 현황과 다음 작업
 
 완료 (손테스트까지): 봉투 계약 / Task 큐·상태 전이 / 브랜치 주차 / 데몬·크래시 복구(복구 주차 포함) / Telegram 어댑터(버튼 답변·자유 답변·밀린 알림 실봇 왕복 검증, 2026-07-13).
@@ -100,9 +102,13 @@ MVP 단순화: 직접 추가한 Task는 곧바로 READY(PROPOSED는 플래너 �
 
 **v0.9 모델 단위 배분 구현** (2026-07-14, [설계 §19](docs/design_snapshot_v0_1.md) 확정→구현): 설정 프리셋(orc.json에 claude 4종 등록) → `provider[:model]` 표기 통일(/add·/plan·/op·plan.json·reviewer 설정·CLI --provider) → 배분 3단 + 플래너·오퍼레이터에 카탈로그·**잔여 한도 스냅샷**(TTL 10분 캐시, 실패 시 이전 스냅샷/정보 없음 — 힌트이지 전제가 아님) 주입 → `/models` 목록 조회(models.d/ 모음집, `orc models` 동형). 오프라인 e2e 40건 통과(표기 파싱·`--model` 전달·plan.json 확장·격리·스냅샷 캐시/폴백·텔레그램·오퍼레이터 스폰), `/models`·스냅샷은 실 API 검증. **실 에이전트+실봇 손테스트 미실시**: [docs/manual-test-models.md](docs/manual-test-models.md)
 
+**실봇 부분 통과** (2026-07-15): `game` 워크스페이스 실런으로 **오퍼레이터 자연어 라우팅(add_task)+모델 배분(claude:haiku)+교차 리뷰(codex)+v0.7 피드백 루프**를 실 에이전트+실봇으로 검증 — 숫자맞히기 게임 REJECT(quit 처리·`__pycache__` 커밋)→같은 세션 자동 수정→재리뷰 APPROVE→머지. 이 런에서 **미결정 요청을 오퍼레이터가 스펙 지어내 직행**하는 구멍이 드러나 §20로 이어짐(아래).
+
+**정책 계층 + spec-first 구현** (2026-07-15, [설계 §20](docs/design_snapshot_v0_1.md) 승인→구현): 사용자가 발견한 구멍(*"게임 하나 만들어줘"→오퍼레이터가 스펙 전체를 지어내 구현 직행*, op-00001.json)에서 출발. `/policy on|off` 토글 + `policies.d/*.md` 주입 + `add_task`→`add_plan` 하드 전환. 오프라인 e2e 통과: OFF는 work 직행(회귀), ON은 `/add`·오퍼레이터 add_task를 계획으로 전환(구현 모델 힌트 보존)·명시 `/plan` 무간섭·정책 md 플래너 주입·`/policy` 상태/목록. **실 에이전트+실봇 손테스트 미실시**: [docs/manual-test-policy.md](docs/manual-test-policy.md)
+
 다음 작업 (우선순위 순):
 
-1. **실봇 손테스트** — v0.9 모델 배분 + gemini provider([manual-test-models.md](docs/manual-test-models.md)) + 오퍼레이터 자유 대화 + 플래너 체인 + 자동 완료 + v0.7 + 계획 검토 ([manual-test-planner.md](docs/manual-test-planner.md))
+1. **실봇 손테스트** — spec-first([manual-test-policy.md](docs/manual-test-policy.md)) + v0.9 모델 배분 + gemini provider([manual-test-models.md](docs/manual-test-models.md)) + 오퍼레이터 자유 대화 + 플래너 체인 + 자동 완료 + v0.7 + 계획 검토 ([manual-test-planner.md](docs/manual-test-planner.md))
 2. Task 완료 조건(필수 산출물) 검증 (설계 §11 미결 0번)
 3. §6 워크스페이스별 지식 저장소 — 오퍼레이터가 프로젝트 맥락을 얻는 다음 단계 (북극성 §15)
 
@@ -120,6 +126,8 @@ MVP 단순화: 직접 추가한 Task는 곧바로 READY(PROPOSED는 플래너 �
 - `orc/core.py` — Run 오케스트레이션: 프롬프트에 상태 파일 프로토콜 주입, UNKNOWN 재요청, run_state 판정
 - `orc/adapters/` — 공급자 어댑터 (`base.py`에 spawn 불변식: setsid, 트리 kill, stdin 차단, 권한 모드 강제). claude/codex/gemini(Antigravity `agy`) 구현
 - `orc/operator.py` — 오퍼레이터 (자유 텍스트 분기: 상태 주입, 상주 세션+회전, operator.json 계약)
+- `orc/policies.py` — 정책 계층 (§20): spec-first 게이트 상태, `policies.d/*.md` 플래너 주입 (전환 자체는 messengers가 결정적으로 수행)
+- `policies.d/` — 커스텀 제약 md 모음집 (usage.d·models.d 패턴). `spec-first.md`=기본, `disabled/`로 이동해 끄기
 - `orc/models.py` — 모델 단위 배분 (§19): provider[:model] 표기, 프리셋 해석, 카탈로그·한도 스냅샷, 모델 목록(/models=등록 프리셋, `just models`=공급자 전체)
 - `models.d/` — provider별 모델 목록 조회 스크립트 (usage.d와 같은 모음집 패턴)
 - `orc/messengers/` — 메신저 어댑터 (아웃박스 소비 + 입력→Task 명령 매핑 계약. 현재 `telegram.py`, Slack/자체 앱은 같은 계약의 구현체로 추가)

@@ -55,7 +55,7 @@ priorities, constraints, tech choices, what "done" means. Prefer several short
 question rounds over guessing. Do NOT re-ask what the goal text below already
 answers — context may have been carried over from a prior conversation.
 
-When (and only when) the requirements are clear, write the plan as JSON to this
+{policies}When (and only when) the requirements are clear, write the plan as JSON to this
 exact absolute path:
 {plan_path}
 Format:
