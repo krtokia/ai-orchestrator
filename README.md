@@ -109,8 +109,9 @@ MVP 단순화: 직접 추가한 Task는 곧바로 READY(PROPOSED는 플래너 �
 다음 작업 (우선순위 순):
 
 1. **실봇 손테스트** — spec-first([manual-test-policy.md](docs/manual-test-policy.md)) + v0.9 모델 배분 + gemini provider([manual-test-models.md](docs/manual-test-models.md)) + 오퍼레이터 자유 대화 + 플래너 체인 + 자동 완료 + v0.7 + 계획 검토 ([manual-test-planner.md](docs/manual-test-planner.md))
-2. Task 완료 조건(필수 산출물) 검증 (설계 §11 미결 0번)
-3. §6 워크스페이스별 지식 저장소 — 오퍼레이터가 프로젝트 맥락을 얻는 다음 단계 (북극성 §15)
+2. **정책 관리를 skill식으로 통일** (2026-07-15 설계 확정, [설계 §20 "차기"](docs/design_snapshot_v0_1.md)): 현재는 게이트 토글(`/policy on|off`, DB) + 제약 파일(존재=on)이 **두 메커니즘으로 갈라져** 있다. skill 목록처럼 **정책 하나 = md 파일 하나**, `policies.d/`=on / `policies.d/disabled/`=off로 통일. `/policy`→**전체 목록+각 on/off**, `/policy <이름> on|off`→개별 토글(폴더 간 파일 이동), spec-first **게이트를 "spec-first 정책 활성 여부"로 키잉**해 별도 DB 토글 제거. 상세 구현 계획은 §20 "차기" 참조.
+3. Task 완료 조건(필수 산출물) 검증 (설계 §11 미결 0번)
+4. §6 워크스페이스별 지식 저장소 — 오퍼레이터가 프로젝트 맥락을 얻는 다음 단계 (북극성 §15)
 
 자잘한 백로그: Run별 토큰 사용량 귀속(`/usage`는 한도만 — stdout 로그에 토큰 데이터 이미 있음, 파싱만 하면 됨) / `/delws` 워크스페이스 별명 삭제(지금은 orc.json 직접 수정) / 계획 전문 로컬 웹 뷰(§17 백로그 — md 문서 첨부로 대체 중) / codex 추론 강도(model_reasoning_effort) 프리셋 축(§19 백로그) / DAG·병렬 실행, 멀티유저, 권한 세분화(§11·§18 범위 제외 — 의도적 후순위).
 

@@ -1248,3 +1248,40 @@ usage.d 스크립트는 느리고(최대 10~15s) 외부 의존이라 깨질 수 
 - 정책별 에이전트 대상 지정 (지금은 전부 플래너 — 위 훅만 열어둠)
 - 워크스페이스별 정책 (§6 지식 저장소 도래 시)
 - md 프론트매터·조건부 활성 (파일 존재/폴더 이동이 유일한 토글)
+
+### 차기 — 정책 관리를 skill식으로 통일 **[설계 확정 2026-07-15, 미구현]**
+
+> 동기 (2026-07-15 사용자): "policy가 skill on/off 같은 거냐? 전체/적용된 policy를
+> 볼 수 있냐?" — 사용자가 `/policy <이름> on|off` 형식을 **자연스럽게 기대**했다.
+> 현재 구현은 그 멘탈모델과 어긋난다: 게이트 토글(`/policy on|off`, DB settings)과
+> 제약 파일(policies.d 존재=on)이 **두 메커니즘으로 갈라져** 있고, 개별 정책
+> on/off 명령·전체 목록 조회가 없다. skill 목록처럼 하나로 통일한다.
+
+**통일 모델**: 정책 하나 = md 파일 하나. **활성 = `policies.d/*.md`, 비활성 =
+`policies.d/disabled/*.md`.** 파일시스템이 곧 on/off 상태(재시작 없이 매 턴 스캔 —
+현행과 동일). DB `spec_first` 토글은 제거한다.
+
+**명령**:
+- `/policy` (인자 없음) → **전체 목록**: 활성·비활성 정책을 각 on/off와 함께
+  (skill 목록 UX). 예: `spec-first [ON]`, `no-3rd-party [off]`.
+- `/policy <이름> on|off` → 개별 토글 = 파일을 `policies.d/`↔`disabled/` 이동.
+  (지금 `/policy on|off`는 spec-first 전역 토글이었으나, `on|off` 단독은
+  하위호환으로 `spec-first`를 가리키게 두거나 폐기 — 구현 시 결정.)
+
+**게이트 키잉 변경 (핵심)**: spec-first 하드 게이트(add_task→plan 전환)를 별도 DB
+토글이 아니라 **"이름이 spec-first인 정책이 활성인가"**로 판정한다. 즉
+`spec_first_on(cfg, db)` → `is_policy_active(cfg, "spec-first")`. 이러면 게이트와
+제약 파일이 **하나의 진실 원천**(파일 존재)으로 합쳐진다.
+
+- 커플링 감수: "게이트를 가진 특별한 정책"이 이름(`spec-first`)으로 코드에 한 곳
+  묶인다. 프론트매터(`gate: true` 등)로 일반화할 수 있으나 범위 밖 — 지금은 이름 규약.
+
+**작업자 확장 연결**: `active_policies(agent=)` 훅(이미 있음)과 자연스럽게 만난다 —
+정책 md에 대상 에이전트를 (프론트매터 또는 하위 폴더 `policies.d/worker/`로) 표기해
+플래너/작업자/리뷰어별 주입으로 넓힌다. 통일 모델이 이 확장의 전제.
+
+**구현 범위 (예상 접점)**: `orc/policies.py`(disabled/ 스캔·개별 활성 판정·토글
+함수 추가), `orc/messengers/telegram.py`(`_cmd_policy` 목록/개별 토글 재작성,
+`_spec_first_gate`는 `is_policy_active`로 판정), DB `spec_first` 키 제거(마이그레이션
+불필요 — 무시하면 그만), `orc/operator.py` 주입 조건 동일. 손테스트 가이드
+갱신(목록·개별 토글·disabled 이동).
