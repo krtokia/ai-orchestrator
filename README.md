@@ -106,6 +106,8 @@ MVP 단순화: 직접 추가한 Task는 곧바로 READY(PROPOSED는 플래너 �
 
 **정책 계층 + spec-first 구현** (2026-07-15, [설계 §20](docs/design_snapshot_v0_1.md) 승인→구현): 사용자가 발견한 구멍(*"게임 하나 만들어줘"→오퍼레이터가 스펙 전체를 지어내 구현 직행*, op-00001.json)에서 출발. `/policy on|off` 토글 + `policies.d/*.md` 주입 + `add_task`→`add_plan` 하드 전환. 오프라인 e2e 통과: OFF는 work 직행(회귀), ON은 `/add`·오퍼레이터 add_task를 계획으로 전환(구현 모델 힌트 보존)·명시 `/plan` 무간섭·정책 md 플래너 주입·`/policy` 상태/목록. **실 에이전트+실봇 손테스트 미실시**: [docs/manual-test-policy.md](docs/manual-test-policy.md)
 
+**실행 중 라이브 인디케이터 구현** (2026-07-15): 현재 RUNNING Task를 **edit 기반**으로 보여준다(텔레그램 수정·삭제는 **알림 무음** — 체인에서도 노이즈 0). 어댑터 틱마다 `running_runs()` 조회 → `🔧 Task N 실행 중 · M분째 — <프롬프트>` 메시지 하나를 무음 전송(message_id 인메모리), 경과는 `editMessageText`로 갱신(분 단위 변화 시만), RUNNING을 벗어나면 **delete로 지움**(A안, 실패 시 중립 문구 edit 폴백 B). 결과 라벨(완료/반려/질문)은 별도 아웃박스 푸시(새 메시지, 알림 울림)가 담당 — 라이프사이클을 한 메시지로 뭉치지 않는 이유: edit는 알림이 안 울려 완료를 놓치고 타임라인(감사 로그)이 사라진다. 어댑터-로컬(데몬 무변경), 재시작 시 새로 띄움. v2: 하위 상태(추론중/작업중)는 agent stdout 이벤트 파싱. `_reconcile_live`/`_send_capture`/`_edit_live`/`_clear_live`.
+
 **UX·진단 개선 구현** (2026-07-15): ① **재개 푸시 통일** — 한 Task의 마지막 질문이 답해져 BLOCKED→READY로 전이하는 순간, 세 경로(버튼 `ans:`·답장·`/answer`) 공통으로 재개 신호 하나(`_resume_note`, Task kind 반영: plan→"🧩 계획 이어감" / work→"▶ 구현 재개"). 버튼 경로도 토스트 대신 지속 메시지 푸시, 중간엔 "남은 질문 N개"만. ② **봉투 없는 실패 원인 노출** — UNKNOWN(상태 파일 없음) 실패 시 core가 stdout/stderr에서 실제 에러를 뽑아(`_error_excerpt`: codex `error`/`turn.failed` 이벤트 우선, 없으면 tail) `summary`에 채우고, BLOCKED 푸시가 `원인:`으로 노출(`DIAG_REASONS`). 실측 Task 7 로그에서 "gpt-5.3-codex model not supported" 정확 추출 확인. 성공 판정 아닌 실패 설명이라 §4 stdout 구제 금지와 다른 층.
 
 다음 작업 (우선순위 순):
@@ -115,8 +117,6 @@ MVP 단순화: 직접 추가한 Task는 곧바로 READY(PROPOSED는 플래너 �
 3. Task 완료 조건(필수 산출물) 검증 (설계 §11 미결 0번)
 4. §6 워크스페이스별 지식 저장소 — 오퍼레이터가 프로젝트 맥락을 얻는 다음 단계 (북극성 §15)
 5. **실행 격리 — 프로젝트 밖 쓰기 차단** (2026-07-15 설계 확정·구현 보류, [설계 §21](docs/design_snapshot_v0_1.md)): 워크스페이스 안=자유(복구가능), 밖(전역 설치·시스템·네트워크 배포)=사용자 동의. bypass 모드라 소프트로만 막히고 git 불변식은 밖을 못 잡음 — 실효 강제는 OS 격리. **docker는 변경 커서 보류(엔진 안정화 우선)**, 근term은 작업자 소프트 정책(§20 작업자 확장에 얹기)부터. 사다리: 소프트 정책 → CLI 샌드박스 재활성 → 컨테이너.
-
-**다음 착수 후보 (UX, 2026-07-15 사용자 요청)**: **현재 실행 중 Task 라이브 인디케이터**. "지금 얘가 뭘 하는지"를 알고 싶다는 요구. 방식은 **edit 기반**(텔레그램 메시지 수정은 **알림이 안 울림** — 체인에서도 노이즈 0이 핵심): 어댑터 틱마다 `db.running_runs()` 조회 → RUNNING Task가 있으면 `🔧 Task N 실행 중 · M분째 — <프롬프트>` 메시지 하나를 유지(최초 send로 message_id 확보, 이후 `editMessageText`로 경과 갱신), RUNNING을 벗어나면 마무리 edit(또는 삭제). 의미 있는 전이(질문·REVIEW·완료·BLOCKED)는 지금처럼 **새 메시지**(울림). v1은 경과+id+프롬프트(running_runs 데이터만, 어댑터-로컬, 데몬 변경 없음, message_id는 인메모리로 충분). v2에서 하위 상태(추론중/작업중)는 agent stdout 이벤트 파싱. **주의**: "전체 라이프사이클을 한 메시지로 뭉치기"는 하지 말 것 — edit는 알림이 안 울려 완료를 놓치고, 채팅 타임라인(감사 로그)이 사라짐.
 
 자잘한 백로그: **RUNNING 인터럽트**(맘에 안 드는 Run을 즉시 취소 — 현재 `cancel`은 RUNNING을 거부, 타임아웃만이 실행 중 Run을 죽임. 인프라는 대부분 있음: `kill_tree`가 타임아웃에서 이미 쓰이고, spawn에 1초 폴 루프[base.py:84-94]가 세션 선기록용으로 존재, 크래시 복구가 RUNNING 잔류 정리를 이미 함. 신규 = `cancel`이 RUNNING이면 DB 취소 플래그 → 폴 루프가 확인 → `kill_tree` → CANCELLED[재시도 미소모]. claude 기본 경로도 폴 루프로 통일. **열린 판단**: 인터럽트 시 워크스페이스 더티 처리[방치/브랜치 폐기/크래시복구 재사용]) / Run별 토큰 사용량 귀속(`/usage`는 한도만 — stdout 로그에 토큰 데이터 이미 있음, 파싱만 하면 됨) / `/delws` 워크스페이스 별명 삭제(지금은 orc.json 직접 수정) / 계획 전문 로컬 웹 뷰(§17 백로그 — md 문서 첨부로 대체 중) / codex 추론 강도(model_reasoning_effort) 프리셋 축(§19 백로그) / DAG·병렬 실행, 멀티유저, 권한 세분화(§11·§18 범위 제외 — 의도적 후순위).
 

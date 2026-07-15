@@ -18,7 +18,7 @@ import signal
 import time
 import urllib.error
 import urllib.request
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 from .. import gitspace, models, policies, tasks
@@ -113,6 +113,16 @@ def _preview(text: str, n: int = PREVIEW) -> str:
     return text if len(text) <= n else text[:n] + "…"
 
 
+def _elapsed_kr(started_at: str) -> str:
+    try:
+        started = datetime.fromisoformat(started_at)
+        now = datetime.now(started.tzinfo or timezone.utc)
+        mins = int((now - started).total_seconds() // 60)
+    except (ValueError, TypeError):
+        return "?"
+    return f"{mins}분째" if mins else "방금 시작"
+
+
 def _merge_note(merge: dict | None) -> str:
     if not merge:
         return "(non-git — 머지 없음)"
@@ -144,6 +154,7 @@ class TelegramMessenger:
         self.offset = 0
         self.stop_requested = False
         self._lock_file = None
+        self._live = None   # 실행 중 라이브 인디케이터: {task_id, msgs:{chat:mid}, text}
 
     # --- 락/시그널 (데몬과 같은 패턴) ---
 
@@ -252,10 +263,12 @@ class TelegramMessenger:
         while not self.stop_requested:
             try:
                 self.drain_outbox()
+                self._reconcile_live()
                 self.poll_updates()
             except (urllib.error.URLError, TelegramError, OSError) as e:
                 self._log(f"통신 오류 (재시도): {e}")
                 time.sleep(3)
+        self._clear_live()   # 종료 시 라이브 인디케이터 정리 (남으면 스테일)
         self._log("어댑터 종료")
 
     def _register_commands(self) -> None:
@@ -779,6 +792,70 @@ class TelegramMessenger:
                      message_id=msg["message_id"], text=f"{base}\n{suffix}")
         except (TelegramError, urllib.error.URLError, KeyError) as e:
             self._log(f"메시지 수정 실패 (답변 처리는 완료): {e}")
+
+    # --- 라이브 인디케이터 (실행 중 Task, edit 기반 — 알림 무음) ---
+
+    def _reconcile_live(self) -> None:
+        """현재 RUNNING Task의 라이브 인디케이터를 유지한다. 실행 시작 시 조용히
+        (무음) 메시지 하나를 띄우고 경과를 edit로 갱신, RUNNING을 벗어나면 지운다
+        (delete 우선, 실패 시 중립 문구로 마무리). 결과 라벨(완료/반려/질문)은 별도
+        아웃박스 푸시(새 메시지, 알림 울림)가 담당한다. 쓰기 슬롯 1개라 인디케이터도
+        하나. message_id는 인메모리 — 재시작 시 새로 띄운다."""
+        if not self.chat_ids:
+            return
+        runs = self.db.running_runs()
+        cur = runs[0] if runs else None
+        try:
+            if cur is None:
+                self._clear_live()
+                return
+            tid = cur["task_id"]
+            text = (f"🔧 Task {tid} 실행 중 · {_elapsed_kr(cur['started_at'])}"
+                    f" — {_preview(cur['prompt'], 60)}")
+            if self._live and self._live["task_id"] != tid:
+                self._clear_live()          # 다른 Task로 넘어감 — 옛것 정리
+            if self._live is None:
+                msgs = self._send_capture(text)
+                if msgs:
+                    self._live = {"task_id": tid, "msgs": msgs, "text": text}
+            elif text != self._live["text"]:
+                self._edit_live(text)
+        except (TelegramError, urllib.error.URLError, OSError) as e:
+            self._log(f"라이브 인디케이터 오류 (무시): {e}")
+
+    def _send_capture(self, text: str) -> dict:
+        """무음 전송 + message_id 회수 (인디케이터 등장은 알림을 울리지 않는다)."""
+        msgs = {}
+        for cid in self.chat_ids:
+            r = self.api("sendMessage", chat_id=cid, text=text[:MAX_TEXT],
+                         disable_web_page_preview=True, disable_notification=True)
+            if r and r.get("message_id"):
+                msgs[cid] = r["message_id"]
+        return msgs
+
+    def _edit_live(self, text: str) -> None:
+        for cid, mid in list(self._live["msgs"].items()):
+            try:
+                self.api("editMessageText", chat_id=cid, message_id=mid,
+                         text=text[:MAX_TEXT], disable_web_page_preview=True)
+            except (TelegramError, urllib.error.URLError, OSError):
+                pass
+        self._live["text"] = text
+
+    def _clear_live(self) -> None:
+        if not self._live:
+            return
+        for cid, mid in list(self._live["msgs"].items()):
+            try:
+                self.api("deleteMessage", chat_id=cid, message_id=mid)  # A: 지우기
+            except (TelegramError, urllib.error.URLError, OSError):
+                try:                                                     # B 폴백: 중립
+                    self.api("editMessageText", chat_id=cid, message_id=mid,
+                             text="🔧 실행 종료 — 결과는 아래",
+                             disable_web_page_preview=True)
+                except (TelegramError, urllib.error.URLError, OSError):
+                    pass
+        self._live = None
 
     # --- 아웃바운드: 아웃박스 드레인 ---
 
