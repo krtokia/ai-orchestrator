@@ -27,6 +27,7 @@ from ..db import Db
 
 MAX_TEXT = 4000          # Telegram 한도 4096의 여유분
 PREVIEW = 60
+SEP = "──────────"       # 본문과 메타(첨부·안내·버튼 지시) 구분선
 # 질문 메시지 본문에 박아둔 "/answer <task> <qid>" — 답장 답변의 파싱 앵커
 ANSWER_ANCHOR = re.compile(r"/answer (\d+) (\S+)")
 # 계획 제안 메시지의 답장 앵커 — 답장하면 수정지시/질문 (§17-B·C)
@@ -853,8 +854,9 @@ class TelegramMessenger:
                                           if t.get("reviewer") else "")
             lines.append(f"{t['plan_seq']}. (#{t['id']}) [{crew}]"
                          f" {_preview(t['prompt'], 100)}{crit}")
-        lines.append("전문은 첨부 문서(또는 /show <id>). 제외는 승인 전 /cancel <id>."
-                     "\n이 메시지에 답장하면 수정지시·질문 — 플래너가 계획을 다듬는다")
+        lines.append(SEP)
+        lines.append("📎 전문 첨부 · /show <id> — /cancel <id> 로 승인 전 제외")
+        lines.append("✏️ 이 메시지에 답장 = 수정지시·질문 (플래너가 다듬음)")
         self.send("\n".join(lines),
                   buttons=[[{"text": "전체 승인 — 실행 시작",
                              "callback_data": f"pln:{plan_id}"}]])
@@ -882,10 +884,13 @@ class TelegramMessenger:
         return "\n".join(lines)
 
     def _push_verdict(self, task_id: int, head: str, payload: dict) -> None:
+        """리뷰 권고 푸시: 앞 몇 줄(판정·소견) + 구분선 + 메타, 긴 지적 사항은
+        채팅을 채우지 않고 전문 md로 첨부 (계획 제안과 동일 형식, §17-A)."""
         verdict = payload.get("verdict")
         summary = payload.get("summary") or ""
         issues = payload.get("issues") or []
         provider = payload.get("provider", "?")
+        task = self.db.get_task(task_id)
         lines = []
         buttons = None
         if verdict == "APPROVE":
@@ -898,26 +903,55 @@ class TelegramMessenger:
             lines.append(f"🔍⚠️ {head}\n리뷰({provider}): 판정 불능 — 직접 확인 필요")
             buttons = [[{"text": "직접 확인했음 — 완료 처리",
                          "callback_data": f"cmp:{task_id}"}]]
-        if self.db.get_task(task_id).get("state") == "DONE":
+        if task.get("state") == "DONE":
             # 자동 완료가 이미 처리됨 — 죽은 완료 버튼을 내보내지 않는다
             buttons = None
             lines.append("(자동 완료 처리됨)")
         if summary:
-            lines.append(f"소견: {summary}")
-        for i, issue in enumerate(issues, 1):
-            lines.append(f"  {i}. {issue}")
+            lines.append(f"소견: {_preview(summary, 400)}")
+        meta = []
+        if issues:
+            meta.append(f"📎 지적 {len(issues)}건 — 전문 첨부 (또는 /show {task_id})")
         if verdict == "REJECT":
-            t = self.db.get_task(task_id)
-            if t.get("state") in ("READY", "RUNNING"):
-                lines.append(f"🔁 자동 재작업 진행 중"
-                             f" ({t['review_retries']}/2) — 같은 세션에서 수정 후 재리뷰")
+            if task.get("state") in ("READY", "RUNNING"):
+                meta.append(f"🔁 자동 재작업 진행 중"
+                            f" ({task['review_retries']}/2) — 같은 세션에서 수정 후 재리뷰")
             else:
-                if t.get("review_retries", 0) >= 2:
-                    lines.append("자동 재작업 상한(2회) 도달 — 사람 판단 필요")
-                lines.append(f"보완 지시: /add <워크스페이스> <프롬프트>"
-                             f" / 무시하고 진행: /complete {task_id}")
-        self.send_long("\n".join(lines), buttons=buttons)
+                if task.get("review_retries", 0) >= 2:
+                    meta.append("자동 재작업 상한(2회) 도달 — 사람 판단 필요")
+                meta.append(f"보완 지시: /add <워크스페이스> <프롬프트>"
+                            f" / 무시하고 진행: /complete {task_id}")
+        if meta:
+            lines.append(SEP)
+            lines += meta
+        self.send("\n".join(lines), buttons=buttons)
+        if issues:
+            try:
+                self.send_document(
+                    f"review-{task_id}.md",
+                    self._review_doc(task_id, task, verdict, provider,
+                                     summary, issues).encode(),
+                    caption=f"리뷰 전문 — Task {task_id}")
+            except (TelegramError, urllib.error.URLError, OSError) as e:
+                self._log(f"리뷰 문서 전송 실패 (요약은 전송됨): {e}")
         self._log(f"푸시: task {task_id} 리뷰 {verdict}")
+
+    @staticmethod
+    def _review_doc(task_id: int, task: dict, verdict: str, provider: str,
+                    summary: str, issues: list) -> str:
+        icon = {"APPROVE": "✅", "REJECT": "❌"}.get(verdict, "⚠️")
+        lines = [f"# 리뷰 전문 — Task #{task_id} {icon} {verdict}", "",
+                 f"**리뷰어**: {provider}", ""]
+        prompt = (task or {}).get("prompt") or ""
+        if prompt:
+            lines += ["**대상 Task**:", "", prompt, ""]
+        if summary:
+            lines += ["## 소견", "", summary, ""]
+        if issues:
+            lines += ["## 지적 사항", ""]
+            lines += [f"{i}. {issue}" for i, issue in enumerate(issues, 1)]
+            lines.append("")
+        return "\n".join(lines)
 
     def _last_summary(self, task_id: int) -> str | None:
         """마지막 Run의 에이전트 보고 한 줄 (TASK_DONE/TASK_FAILED의 summary)."""
