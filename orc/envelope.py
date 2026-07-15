@@ -45,6 +45,9 @@ def parse_status_file(status_path: Path) -> tuple[str, dict]:
     if claim == TASK_DONE:
         payload = {"summary": str(data.get("summary", "")),
                    "artifacts": data.get("artifacts", [])}
+        # report: 산출물이 정보(답변·분석·보고)일 때 사용자에게 전달할 전체 텍스트
+        if data.get("report"):
+            payload["report"] = str(data["report"])
     elif claim == TASK_FAILED:
         payload = {"summary": str(data.get("summary", ""))}
         if data.get("reason_code"):

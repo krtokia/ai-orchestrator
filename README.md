@@ -106,6 +106,8 @@ MVP 단순화: 직접 추가한 Task는 곧바로 READY(PROPOSED는 플래너 �
 
 **정책 계층 + spec-first 구현** (2026-07-15, [설계 §20](docs/design_snapshot_v0_1.md) 승인→구현): 사용자가 발견한 구멍(*"게임 하나 만들어줘"→오퍼레이터가 스펙 전체를 지어내 구현 직행*, op-00001.json)에서 출발. `/policy on|off` 토글 + `policies.d/*.md` 주입 + `add_task`→`add_plan` 하드 전환. 오프라인 e2e 통과: OFF는 work 직행(회귀), ON은 `/add`·오퍼레이터 add_task를 계획으로 전환(구현 모델 힌트 보존)·명시 `/plan` 무간섭·정책 md 플래너 주입·`/policy` 상태/목록. **실 에이전트+실봇 손테스트 미실시**: [docs/manual-test-policy.md](docs/manual-test-policy.md)
 
+**report 산출물 구현** (2026-07-16, [설계 §22](docs/design_snapshot_v0_1.md), 실측→구현): `/add game3 "폴더/실행 방법 알려줘"` → 에이전트가 완벽한 답을 만들었는데 stdout에만 남고 사용자엔 "보고: 안내했습니다" 한 줄만 갔음(파이프라인이 코드 변경만 산출물로 봄 — "말할 줄"을 몰랐음). 수정: 상태 파일에 **`report` 필드**(산출물이 정보면 에이전트가 전체 답을 씀, 봉투와 동형·provider 독립) → REVIEW 도달 시 마지막 Run의 report를 **사용자에게 푸시**(`_push_report`, 짧으면 인라인·길면 .txt). report면 "구현 완료 → REVIEW" 노이즈 생략. 이제 "알려줘·분석해줘·확인해줘"류가 **답을 받는다**. 오프라인 검증(봉투 캡처·인라인/첨부·일반 빌드 무영향).
+
 **spec-first 탈출구 + 플래너 액션 처리 구현** (2026-07-15, 찐빠 실측→개정): `/add game3 "터널 실행해서 주소 줘"`가 계획으로 코어션→플래너가 read-only 깨고 start.sh 직접 실행+plan.json 미작성→`PLAN_MISSING` 무한 루프였음(§20 개정 근거). 수정: ① **명시 `/add`는 spec-first 코어션 밖**(탈출구, 자연어=오퍼레이터만 코어션), ② **플래너 프로토콜**: 단순 액션·이미 존재 기능은 직접 하지·실패하지 말고 1-task 계획, 실행 금지·plan.json 항상 필수, ③ **PLAN_MISSING 진단**(DIAG_REASONS 추가 — 플래너가 계획 대신 딴짓한 summary가 드러남), ④ **BLOCK_HINTS 탭 토큰**(`/unblock_21` 등 — 인자 빼먹던 지점). 오프라인 검증(/add=work·탭 토큰·진단).
 
 **리뷰 중 표시 분리 구현** (2026-07-15): `✅ 구현 완료 → REVIEW`(전이, 울림)와 `🔍 리뷰 중`을 **별도 메시지로 분리**. `🔍 리뷰 중`은 **무음 임시 인디케이터**(disable_notification)로 띄우고 **판정 푸시(🔍✅/❌)가 오면 삭제** — 라이브 인디케이터와 같은 성격(전이 아닌 임시 상태), 버즈 안 늘림·클러터 없음. `_review_live_start`/`_review_live_clear`.

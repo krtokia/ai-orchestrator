@@ -939,22 +939,30 @@ class TelegramMessenger:
             self._log(f"푸시: task {task_id} 자동 완료 실패")
             return
         if note["kind"] == "REVIEW":
+            answer = self._last_report(task_id)   # 산출물이 답변/보고면 전달
             summary = self._last_summary(task_id)
-            report = f"\n보고: {summary}" if summary else ""
-            # 리뷰어가 붙는 Task는 완료 버튼을 리뷰 권고 메시지 하나로 모은다
+            report_line = f"\n보고: {summary}" if summary else ""
             reviewing = (self.cfg.reviewer.get("enabled")
                          and gitspace.is_git_repo(Path(task["workspace"])))
+            if answer:
+                # 답변/보고 산출물 — 에이전트가 쓴 전체 답을 그대로 사용자에게 전달
+                self._push_report(task_id, head, answer)
             if reviewing:
-                # 구현 완료(전이)는 울리는 메시지, "리뷰 중"은 별도 무음 임시
-                # 인디케이터로 분리 — 판정이 오면 지워진다 (버즈 안 늘림).
-                self.send(f"✅ {head}\n구현 완료 → REVIEW.{report}")
-                self._review_live_start(task_id)
+                # report면 리뷰 스킵/판정이 완료를 처리 — "구현 완료" 노이즈 생략.
+                # 아니면 구현 완료(전이) 푸시 + 무음 "리뷰 중" 임시 인디케이터.
+                if not answer:
+                    self.send(f"✅ {head}\n구현 완료 → REVIEW.{report_line}")
+                    self._review_live_start(task_id)
+            elif answer:
+                self.send("↑ 답변 확인 후 완료",
+                          buttons=[[{"text": "완료 (DONE)",
+                                     "callback_data": f"cmp:{task_id}"}]])
             else:
-                self.send(f"✅ {head}\n구현 완료 → REVIEW.{report}"
+                self.send(f"✅ {head}\n구현 완료 → REVIEW.{report_line}"
                           f"\n결과 확인 후 완료 처리하세요.",
                           buttons=[[{"text": "완료 처리 (DONE)",
                                      "callback_data": f"cmp:{task_id}"}]])
-            self._log(f"푸시: task {task_id} REVIEW")
+            self._log(f"푸시: task {task_id} REVIEW{' +report' if answer else ''}")
             return
         if reason == "NEEDS_INPUT":
             open_qs = self.db.open_questions(task_id)
@@ -1100,6 +1108,29 @@ class TelegramMessenger:
             return None
         payload = json.loads(run.get("claim_payload") or "{}")
         return _preview(payload.get("summary") or "", 200) or None
+
+    def _last_report(self, task_id: int) -> str | None:
+        """마지막 Run의 report — 산출물이 답변/보고인 Task가 채운 전체 텍스트."""
+        run = self.db.get_run(self.db.last_run_id(task_id) or 0)
+        if not run:
+            return None
+        payload = json.loads(run.get("claim_payload") or "{}")
+        return (payload.get("report") or "").strip() or None
+
+    def _push_report(self, task_id: int, head: str, report: str) -> None:
+        """답변/보고 산출물을 사용자에게 — 짧으면 인라인, 길면 .txt 첨부
+        (계획·리뷰 전문과 동일 방침, 폰 렌더 안전)."""
+        intro = f"📄 {head}"
+        if len(report) <= 1500:
+            self.send_long(f"{intro}\n\n{report}")
+            return
+        self.send(f"{intro}\n답변 전문 첨부 ↓")
+        try:
+            self.send_document(f"report-{task_id}.txt", report.encode(),
+                               caption=f"답변 — Task {task_id}")
+        except (TelegramError, urllib.error.URLError, OSError) as e:
+            self._log(f"보고 문서 전송 실패 — 인라인 폴백: {e}")
+            self.send_long(f"{intro}\n\n{report}")
 
     def _push_question(self, q: dict) -> None:
         qid = q["question_id"] or str(q["id"])

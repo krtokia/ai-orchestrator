@@ -21,11 +21,17 @@ STATUS_PROTOCOL = """
 When you finish the task above, you MUST write a status file at this exact absolute path:
 {status_path}
 It must be valid JSON in this form:
-  {{"claim": "TASK_DONE", "summary": "<one short sentence>"}}
+  {{"claim": "TASK_DONE", "summary": "<one short sentence>", "report": "<optional>"}}
 "claim" must be one of:
   TASK_DONE   - the task is fully done
   TASK_FAILED - you could not complete it (optionally add "reason_code")
   NEEDS_INPUT - you need an answer from the user (add "questions": [{{"id": "q1", "text": "...", "options": ["A","B"]}}]; omit "options" for free-form)
+"summary" is always a ONE-LINE meta note (e.g. "폴더 위치와 실행 방법을 안내함").
+"report" (OPTIONAL): if the task is to ANSWER a question, explain, analyze, or
+report information back to the user (rather than only change code), put the FULL
+answer here — this exact text is delivered to the user, so write it FOR them
+(markdown/plain, any length). summary stays one line; report carries the content.
+Omit "report" for ordinary build tasks whose deliverable is the code change.
 "options" are mutually exclusive SINGLE choices (rendered as one-tap buttons).
 For multi-select, omit "options" and ask free-form, or split into one yes/no question per item.
 Writing the status file must be the last thing you do.
