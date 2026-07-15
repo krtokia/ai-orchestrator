@@ -3,6 +3,7 @@
 판정 규칙(설계 v0.5 §4)은 결정적이다. 로그를 읽고 추론하지 않는다.
 """
 
+import json
 import time
 import uuid
 from pathlib import Path
@@ -181,11 +182,20 @@ def execute_run(cfg: Config, db: Db, provider: str, task_prompt: str,
 
     duration_ms = int((time.monotonic() - started) * 1000)
     verdict = _judge(env)
+    payload = env.claim_payload
+    # 봉투 없는 실패(UNKNOWN)면 stdout/stderr에서 실제 에러를 뽑아 summary에 넣어
+    # BLOCKED 사유·푸시에 노출한다. 성공을 stdout으로 판정하는 게 아니라 이미 정한
+    # 실패를 설명하는 것 — §4 stdout 구제 금지와 다른 층 (봉투 진단 백로그).
+    if env.agent_claim == UNKNOWN and not (payload or {}).get("summary"):
+        excerpt = _error_excerpt(run_dir)
+        if excerpt:
+            payload = dict(payload or {})
+            payload["summary"] = excerpt
     db.finish_run(
         run_id, run_state=verdict["run_state"],
         process_status=env.process_status, exit_code=env.exit_code,
         session_id=env.session_id, agent_claim=env.agent_claim,
-        claim_payload=env.claim_payload,
+        claim_payload=payload,
         failure_class=verdict.get("failure_class"),
         failure_reason=verdict.get("failure_reason"),
         block_reason=verdict.get("block_reason"),
@@ -195,11 +205,51 @@ def execute_run(cfg: Config, db: Db, provider: str, task_prompt: str,
         "run_id": run_id, "provider": provider,
         "run_state": verdict["run_state"],
         "process_status": env.process_status, "exit_code": env.exit_code,
-        "agent_claim": env.agent_claim, "claim_payload": env.claim_payload,
+        "agent_claim": env.agent_claim, "claim_payload": payload,
         "block_reason": verdict.get("block_reason"),
         "session_id": env.session_id, "log_ref": env.log_ref,
         "report_retry_count": retry_count, "duration_ms": duration_ms,
     }
+
+
+def _error_excerpt(run_dir: Path, limit: int = 400) -> str:
+    """봉투 없는 실패의 원인을 로그에서 추출한다 (실패 설명용 — 성공 판정 아님).
+    codex는 stdout에 구조화된 error/turn.failed 이벤트를 뱉으니 그걸 우선 쓰고,
+    없으면 stderr → stdout의 마지막 비어있지 않은 줄로 폴백한다."""
+    stdout = run_dir / "stdout.log"
+    stderr = run_dir / "stderr.log"
+    try:
+        for line in reversed(stdout.read_text(errors="replace").splitlines()):
+            line = line.strip()
+            if not line.startswith("{"):
+                continue
+            try:
+                ev = json.loads(line)
+            except ValueError:
+                continue
+            if ev.get("type") in ("error", "turn.failed"):
+                msg = ev.get("message") or (ev.get("error") or {}).get("message")
+                if not msg:
+                    continue
+                # 메시지가 중첩 JSON 문자열이면 안쪽 message까지 벗겨낸다
+                try:
+                    inner = json.loads(msg)
+                    msg = ((inner.get("error") or {}).get("message")
+                           or inner.get("message") or msg)
+                except (ValueError, TypeError):
+                    pass
+                return " ".join(str(msg).split())[:limit]
+    except OSError:
+        pass
+    for f in (stderr, stdout):
+        try:
+            lines = [ln.strip() for ln
+                     in f.read_text(errors="replace").splitlines() if ln.strip()]
+        except OSError:
+            lines = []
+        if lines:
+            return " ".join(lines[-1].split())[:limit]
+    return ""
 
 
 def _judge(env: Envelope) -> dict:

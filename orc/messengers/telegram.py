@@ -99,6 +99,10 @@ BLOCK_HINTS = {
     "EXECUTOR_ERROR": "실행기 내부 오류. 데몬 로그 확인 후 /unblock {id}",
 }
 
+# 원인(summary/로그 에러 발췌)을 함께 보여줄 실패류 사유 — 봉투 없는 실패도 포함
+DIAG_REASONS = {"SEMANTIC_FAILURE", "RESULT_ENVELOPE_MISSING",
+                "TRANSIENT_RETRY_EXHAUSTED", "EXECUTOR_ERROR"}
+
 
 class TelegramError(Exception):
     pass
@@ -435,10 +439,18 @@ class TelegramMessenger:
                     f" (수정이면 새 제안, 질문이면 답변이 온다)")
         return None
 
+    def _resume_note(self, task: dict) -> str:
+        """모든 질문에 답이 된 순간의 재개 신호 — Task 종류 반영, 세 경로
+        (버튼·답장·/answer) 공통. 마지막 답변으로 BLOCKED→READY 전이한 뒤 부른다."""
+        if task.get("kind") == "plan":
+            return f"🧩 답변 완료 — 플래너가 계획을 이어간다 (Task {task['id']})"
+        return f"▶ 답변 완료 — 데몬이 구현을 재개한다 (Task {task['id']})"
+
     def _answer_note(self, task: dict) -> str:
-        return (f"답변 저장 — Task {task['id']} {task['state']}"
-                + (" (남은 질문 있음)" if task["state"] == "BLOCKED"
-                   else ", 데몬이 재개한다"))
+        if task["state"] != "BLOCKED":          # 마지막 답 → READY: 재개 신호
+            return self._resume_note(task)
+        n = len(self.db.open_questions(task["id"]))
+        return f"답변 저장 — Task {task['id']} (남은 질문 {n}개)"
 
     def dispatch_command(self, text: str) -> str:
         parts = text.split()
@@ -715,8 +727,11 @@ class TelegramMessenger:
             qid = row["question_id"] or str(row["id"])
             task = tasks.answer(self.db, row["task_id"], qid, choice)
             self._edit_append(msg, f"➡️ 답변: {choice}")
-            return ("답변 저장 — 남은 질문에 마저 답하면 재개"
-                    if task["state"] == "BLOCKED" else "답변 저장 — 데몬이 재개한다")
+            if task["state"] != "BLOCKED":      # 마지막 답 → 재개 신호를 지속 메시지로
+                self.send(self._resume_note(task))
+                return "답변 저장 — 재개"
+            n = len(self.db.open_questions(task["id"]))
+            return f"답변 저장 — 남은 질문 {n}개"
         if parts[0] == "cmp" and len(parts) == 2:
             task = tasks.complete(self.db, int(parts[1]), self.cfg)
             note = _merge_note(task["merge"])
@@ -831,9 +846,10 @@ class TelegramMessenger:
             self._log(f"푸시: task {task_id} 질문 {len(open_qs)}개")
             return
         hint = BLOCK_HINTS.get(reason, "/show {id} 로 확인").format(id=task_id)
-        # SEMANTIC 실패는 에이전트의 실패 보고(summary)가 원인 파악의 핵심
-        summary = self._last_summary(task_id) if reason == "SEMANTIC_FAILURE" else None
-        report = f"\n보고: {summary}" if summary else ""
+        # 실패류 사유는 원인(에이전트 실패 보고 or 봉투 없는 실패의 로그 에러 발췌)을
+        # 함께 노출한다 — summary는 core가 UNKNOWN 실패에 로그 에러를 채워둔다
+        summary = self._last_summary(task_id) if reason in DIAG_REASONS else None
+        report = f"\n원인: {summary}" if summary else ""
         self.send(f"⛔ {head}\nBLOCKED({reason}){report}\n{hint}")
         self._log(f"푸시: task {task_id} BLOCKED({reason})")
 
