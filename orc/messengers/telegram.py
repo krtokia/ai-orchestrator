@@ -189,11 +189,13 @@ class TelegramMessenger:
         for cid in ([chat_id] if chat_id is not None else self.chat_ids):
             self.api("sendMessage", chat_id=cid, **payload)
 
-    def send_long(self, text: str, chat_id: int | None = None) -> None:
-        """4,096자 한도를 넘는 텍스트를 줄 경계에서 나눠 순서대로 전송."""
+    def send_long(self, text: str, chat_id: int | None = None,
+                  buttons: list | None = None) -> None:
+        """4,096자 한도를 넘는 텍스트를 줄 경계에서 나눠 순서대로 전송.
+        buttons는 마지막 조각에만 붙인다 (인라인 버튼은 메시지 하나에만 유효)."""
         while text:
             if len(text) <= MAX_TEXT:
-                self.send(text, chat_id=chat_id)
+                self.send(text, buttons=buttons, chat_id=chat_id)
                 return
             cut = text.rfind("\n", 0, MAX_TEXT)
             if cut < MAX_TEXT // 2:
@@ -901,11 +903,9 @@ class TelegramMessenger:
             buttons = None
             lines.append("(자동 완료 처리됨)")
         if summary:
-            lines.append(f"소견: {_preview(summary, 300)}")
-        for i, issue in enumerate(issues[:5], 1):
-            lines.append(f"  {i}. {_preview(str(issue), 150)}")
-        if len(issues) > 5:
-            lines.append(f"  … 외 {len(issues) - 5}건")
+            lines.append(f"소견: {summary}")
+        for i, issue in enumerate(issues, 1):
+            lines.append(f"  {i}. {issue}")
         if verdict == "REJECT":
             t = self.db.get_task(task_id)
             if t.get("state") in ("READY", "RUNNING"):
@@ -916,7 +916,7 @@ class TelegramMessenger:
                     lines.append("자동 재작업 상한(2회) 도달 — 사람 판단 필요")
                 lines.append(f"보완 지시: /add <워크스페이스> <프롬프트>"
                              f" / 무시하고 진행: /complete {task_id}")
-        self.send("\n".join(lines), buttons=buttons)
+        self.send_long("\n".join(lines), buttons=buttons)
         self._log(f"푸시: task {task_id} 리뷰 {verdict}")
 
     def _last_summary(self, task_id: int) -> str | None:
