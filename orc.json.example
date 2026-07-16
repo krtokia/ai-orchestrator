@@ -4,21 +4,101 @@
   "default_provider": "claude",
   "permission_mode": "bypass",
   "timeout_s": 1800,
-  "providers": {
-    "claude": {
-      "bin": "claude",
-      "model": null
-    },
-    "codex": {
-      "bin": "codex",
-      "model": null
-    }
-  },
+  "base_branch": "main",
   "user_language": "Korean",
   "reviewer": {
     "enabled": true,
     "provider": "codex",
-    "timeout_s": 300
+    "timeout_s": 300,
+    "auto_complete": false,
+    "feedback_loop": true
+  },
+  "operator": {
+    "enabled": true,
+    "provider": "claude",
+    "timeout_s": 90,
+    "rotate_turns": 30
+  },
+  "policies": {
+    "dir": "policies.d",
+    "spec_first_default": false
+  },
+  "providers": {
+    "claude": {
+      "bin": "claude",
+      "default_model": "opus",
+      "models": {
+        "fable": {
+          "id": "claude-fable-5",
+          "trait": "최고 성능 — 어려운 설계·구현, 큰 리팩터링",
+          "cost": "high",
+          "usage_match": "Fable"
+        },
+        "opus": {
+          "id": "claude-opus-4-8",
+          "trait": "상급 — 복잡한 구현·꼼꼼한 리뷰",
+          "cost": "high",
+          "usage_match": "Opus"
+        },
+        "sonnet": {
+          "id": "claude-sonnet-5",
+          "trait": "표준 — 대부분의 구현·리뷰",
+          "cost": "mid",
+          "usage_match": "Sonnet"
+        },
+        "haiku": {
+          "id": "claude-haiku-4-5-20251001",
+          "trait": "빠르고 저렴 — 단순 수정·문서·정리",
+          "cost": "low",
+          "usage_match": "Haiku"
+        }
+      }
+    },
+    "codex": {
+      "bin": "codex",
+      "default_model": "std",
+      "models": {
+        "std": {
+          "id": "gpt-5.5",
+          "trait": "프런티어 — 복잡한 구현·리뷰",
+          "cost": "high"
+        },
+        "codex": {
+          "id": "gpt-5.4",
+          "trait": "일상 코딩 — 일반 구현 (gpt-5.4; -codex 변형은 ChatGPT 계정 미지원)",
+          "cost": "mid"
+        },
+        "mini": {
+          "id": "gpt-5.4-mini",
+          "trait": "빠르고 저렴 — 단순 작업",
+          "cost": "low"
+        }
+      }
+    },
+    "gemini": {
+      "bin": "agy",
+      "default_model": "flash",
+      "models": {
+        "pro": {
+          "id": "Gemini 3.1 Pro (High)",
+          "trait": "상급 — 복잡한 설계·구현",
+          "cost": "high",
+          "usage_match": "Gemini"
+        },
+        "flash-hi": {
+          "id": "Gemini 3.5 Flash (High)",
+          "trait": "표준 — 대부분의 구현·리뷰",
+          "cost": "mid",
+          "usage_match": "Gemini"
+        },
+        "flash": {
+          "id": "Gemini 3.5 Flash (Low)",
+          "trait": "빠르고 저렴 — 단순 수정·문서·정리",
+          "cost": "low",
+          "usage_match": "Gemini"
+        }
+      }
+    }
   },
   "workspaces": {},
   "workspace_root": "~/orc-workspaces",
