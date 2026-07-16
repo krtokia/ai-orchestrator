@@ -90,8 +90,9 @@ Rules:
   null (orchestrator default), a provider name, or "provider:model" — choose
   ONLY from this catalog:
 {catalog}
-- Remaining subscription quota (assignment hint, may be stale or missing —
-  if missing, assign by trait alone):
+- Subscription usage so far — percent already CONSUMED, so higher = less
+  headroom left; 0% = fully available (assignment hint, may be stale or
+  missing — if missing, assign by trait alone):
   {usage}
 - Assign per task: match the task's difficulty to each model's trait and cost
   (do not spend a high-cost model on a trivial task), and prefer models with
@@ -168,6 +169,7 @@ def execute_run(cfg: Config, db: Db, provider: str, task_prompt: str,
         workspace=workspace, run_dir=run_dir, status_path=status_path,
         permission_mode=cfg.permission_mode,
         timeout_s=timeout_s or cfg.timeout_s,
+        stall_timeout_s=cfg.stall_timeout_s,
         model=model_id,
         session_id=session_id,
         on_spawn=lambda pid: db.record_pid(run_id, pid),

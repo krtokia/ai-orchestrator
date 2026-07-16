@@ -32,6 +32,7 @@ class TaskContext:
     permission_mode: str       # MVP: "bypass" 고정
     timeout_s: int
     model: str | None = None   # 실제 --model 값 (프리셋 해석 완료분, §19). None=CLI 기본
+    stall_timeout_s: int = 0   # 무진행 스톨 감지: stdout/stderr 무변화 상한 (0=끔)
     session_id: str | None = None  # Claude: 데몬 발급 UUID 선기록. Codex: None(스트림 회수)
     on_spawn: Callable[[int], None] | None = None  # spawn 직후 pid 선기록 (크래시 복구용)
     on_session: Callable[[str], None] | None = None  # 실행 중 세션 ID 발견 시 선기록 (Codex)
@@ -73,25 +74,38 @@ class AgentAdapter(ABC):
             )
             if ctx.on_spawn:
                 ctx.on_spawn(proc.pid)
-            if watcher is None:
-                try:
-                    return COMPLETED, proc.wait(timeout=ctx.timeout_s)
-                except subprocess.TimeoutExpired:
-                    kill_tree(proc.pid)
-                    proc.wait()
-                    return TIMED_OUT, None
             deadline = time.monotonic() + ctx.timeout_s
+            # 스톨 감지 (§11): stdout/stderr 크기가 stall_timeout_s 동안 무변화면
+            # 무진행 좀비로 보고 조기 kill → TIMED_OUT과 동일 경로(재시도·resume).
+            # 공급자 자체 로그(keepalive 노이즈)는 신호에서 제외 — 실측: agy 좀비는
+            # agy.log가 계속 자라는 동안 stdout이 동결돼 있었다.
+            last_sizes = (-1, -1)
+            last_change = time.monotonic()
             while True:
                 try:
                     exit_code = proc.wait(timeout=1.0)
-                    watcher()  # 마지막 조각까지 스캔
+                    if watcher:
+                        watcher()  # 마지막 조각까지 스캔
                     return COMPLETED, exit_code
                 except subprocess.TimeoutExpired:
-                    watcher()
-                    if time.monotonic() >= deadline:
+                    if watcher:
+                        watcher()
+                    now = time.monotonic()
+                    if now >= deadline:
                         kill_tree(proc.pid)
                         proc.wait()
                         return TIMED_OUT, None
+                    if ctx.stall_timeout_s > 0:
+                        sizes = (out.stat().st_size, err.stat().st_size)
+                        if sizes != last_sizes:
+                            last_sizes, last_change = sizes, now
+                        elif now - last_change >= ctx.stall_timeout_s:
+                            kill_tree(proc.pid)
+                            proc.wait()
+                            fe.write(f"\n[orc] stall: no output for "
+                                     f"{ctx.stall_timeout_s}s — killed"
+                                     f"\n".encode())
+                            return TIMED_OUT, None
 
 
 def kill_tree(root_pid: int) -> None:

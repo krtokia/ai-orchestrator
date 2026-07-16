@@ -234,12 +234,36 @@ class Db:
                       payload: dict, plan_fields: dict) -> list[int]:
         """plan.json 유효 판정 후: 자식 PROPOSED 등록 + 플랜 Task 전이(DONE) +
         PLAN_PROPOSED 알림을 한 트랜잭션으로 (부분 등록 잔류 방지, §14).
-        재등록(수정지시 후)이면 이전 제안의 PROPOSED를 취소한다 — 대체 (§17-B)."""
+        재등록(수정지시 후)이면 이전 제안의 PROPOSED를 취소한다 — 대체 (§17-B).
+        supersede 불변식 (§11-B): 워크스페이스당 미승인 체인은 최대 1개 —
+        자식이 전부 PROPOSED/CANCELLED뿐인(승인된 적 없는) 다른 플랜의 체인도
+        결정적으로 취소한다. 승인·진행 중 체인은 남은 seq가 PROPOSED로 대기
+        하므로 대상이 아니다 (그 대체는 §16-B 재계획 승인의 영역)."""
         now = _now()
         self.conn.execute(
             "UPDATE tasks SET state = 'CANCELLED', updated_at = ?"
             " WHERE plan_id = ? AND state = 'PROPOSED'",
             (now, plan_task["id"]))
+        superseded = []
+        others = self.conn.execute(
+            "SELECT DISTINCT plan_id FROM tasks WHERE workspace = ?"
+            " AND state = 'PROPOSED' AND plan_id IS NOT NULL AND plan_id != ?",
+            (plan_task["workspace"], plan_task["id"])).fetchall()
+        for (pid,) in others:
+            approved = self.conn.execute(
+                "SELECT 1 FROM tasks WHERE plan_id = ?"
+                " AND state NOT IN ('PROPOSED', 'CANCELLED') LIMIT 1",
+                (pid,)).fetchone()
+            if approved:
+                continue
+            superseded += [r[0] for r in self.conn.execute(
+                "SELECT id FROM tasks WHERE plan_id = ? AND state = 'PROPOSED'"
+                " ORDER BY plan_seq", (pid,))]
+        if superseded:
+            marks = ",".join("?" * len(superseded))
+            self.conn.execute(
+                f"UPDATE tasks SET state = 'CANCELLED', updated_at = ?"
+                f" WHERE id IN ({marks})", (now, *superseded))
         child_ids = []
         for seq, item in enumerate(items, 1):
             # 모델은 provider와 짝으로 계승: 플래너가 provider를 명시했으면 그
@@ -264,6 +288,8 @@ class Db:
                           (*fields.values(), plan_task["id"]))
         payload = dict(payload)
         payload["task_ids"] = child_ids
+        if superseded:
+            payload["superseded"] = superseded
         self._insert_notification(plan_task["id"], "PLAN_PROPOSED", payload)
         self.conn.commit()
         return child_ids

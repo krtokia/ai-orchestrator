@@ -131,9 +131,9 @@ def _provider_usage_line(name: str, data: dict, pcfg: dict) -> str:
         alias = next((a for a, m in presets.items()
                       if m.get("usage_match") and m["usage_match"] in label), None)
         if alias:
-            matched.append(f"{name}:{alias} {int(pct)}%{warn}")
+            matched.append(f"{name}:{alias} used {int(pct)}%{warn}")
         else:
-            common.append(f"{label} {int(pct)}%{warn}")
+            common.append(f"{label} used {int(pct)}%{warn}")
     parts = list(matched)
     if common:
         prefix = f"{name} 공용" if presets else name

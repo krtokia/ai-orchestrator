@@ -8,6 +8,7 @@ DEFAULTS = {
     "default_provider": "claude",
     "permission_mode": "bypass",
     "timeout_s": 600,
+    "stall_timeout_s": 600,               # 무진행 스톨 감지: stdout/stderr 무변화 상한 (0=끔)
     "base_branch": "main",
     "user_language": "Korean",           # 에이전트의 사용자 대면 텍스트 언어 (null=지시 없음)
     "reviewer": {                         # REVIEW 도달 시 읽기 전용 리뷰어 (git workspace 한정)
@@ -55,6 +56,7 @@ class Config:
     permission_mode: str
     timeout_s: int
     base_branch: str
+    stall_timeout_s: int = 600
     user_language: str | None = None
     reviewer: dict = field(default_factory=dict)
     operator: dict = field(default_factory=dict)
@@ -98,6 +100,7 @@ def load_config(path: str | None) -> Config:
         default_provider=data["default_provider"],
         permission_mode=data["permission_mode"],
         timeout_s=int(data["timeout_s"]),
+        stall_timeout_s=int(data["stall_timeout_s"]),
         base_branch=data["base_branch"],
         user_language=data["user_language"],
         reviewer=data["reviewer"],

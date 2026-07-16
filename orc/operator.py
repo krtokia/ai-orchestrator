@@ -35,7 +35,7 @@ will interview the user and propose a task chain for approval)
 
 MODEL CATALOG (choices for add_task "provider"):
 {models}
-Remaining quota: {usage}
+Quota consumed so far (higher % = LESS headroom; 0% = untouched): {usage}
 MODEL SELECTION POLICY (for add_task "provider" — read the user's own words):
 - If the user named a specific model ("claude:opus", "opus로", "haiku로"),
   respect it EXACTLY — never override.

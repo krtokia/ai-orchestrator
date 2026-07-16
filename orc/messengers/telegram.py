@@ -445,6 +445,9 @@ class TelegramMessenger:
                 task = tasks.answer(self.db, int(m.group(1)), m.group(2), text)
             except tasks.TaskError as e:
                 return f"오류: {e}"
+            # 버튼 경로와 동일하게 원본 질문 메시지에 답변을 박고 버튼 제거
+            self._edit_append(msg["reply_to_message"],
+                              f"➡️ 답변: {_preview(text)}")
             return self._answer_note(task)
         p = PLAN_ANCHOR.search(src)
         if p:
@@ -989,6 +992,10 @@ class TelegramMessenger:
         lines = [f"📋 계획 제안 (플랜 #{plan_id})"]
         if goal:
             lines.append(f"목표: {_preview(goal, 150)}")
+        old = payload.get("superseded") or []
+        if old:  # supersede 불변식 (§11-B) — 미승인 구 체인 자동 대체
+            lines.append("♻️ 이전 미승인 제안 자동 취소: "
+                         + ", ".join(f"#{i}" for i in old))
         for t in kids:
             crit = f" · 완료: {_preview(t['done_criteria'], 60)}" \
                 if t["done_criteria"] else ""

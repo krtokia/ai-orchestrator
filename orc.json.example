@@ -4,6 +4,7 @@
   "default_provider": "claude",
   "permission_mode": "bypass",
   "timeout_s": 1800,
+  "stall_timeout_s": 600,
   "base_branch": "main",
   "user_language": "Korean",
   "reviewer": {
